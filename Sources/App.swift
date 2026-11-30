@@ -615,7 +615,7 @@ final class CaptionModel: ObservableObject {
         } else if snapshot.recording == nil {
             // do not close or reset anything on unknown state; overlays/session remain unchanged
             // Only update captions if an active session is running to show transcript text (possible update)
-            if running || visible {
+            if recordingActive && running {
                 displaySegments(snapshot.segments)
             }
         }
@@ -1189,6 +1189,32 @@ final class SubtitlePanel: NSPanel {
 }
 
 @MainActor
+enum GlacierMenu {
+    // Share the actual menu construction with native action-routing tests.
+    static func make(target: NSObject, settings: Selector, listening: Selector,
+                     visibility: Selector, history: Selector, quit: Selector) -> NSMenu {
+        let menu = NSMenu()
+        let entries: [(String, Selector, String, NSEvent.ModifierFlags)] = [
+            ("打开设置", settings, ",", [.command]),
+            ("开始 / 停止录音", listening, "s", [.command]),
+            ("显示 / 隐藏字幕", visibility, "h", [.command]),
+            ("回看最近 30 秒", history, "h", [.command, .shift])
+        ]
+        for (title, action, key, modifiers) in entries {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = target
+            item.keyEquivalentModifierMask = modifiers
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "退出 Glacier", action: quit, keyEquivalent: "q")
+        quitItem.target = target
+        menu.addItem(quitItem)
+        return menu
+    }
+}
+
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = GlacierSimulation.makeModel()
     private var simulationTask: Task<Void, Never>?
@@ -1226,27 +1252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.center()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: "Glacier")
-        let menu = NSMenu()
-        // Open Settings: Cmd+comma, Open History: Cmd+Shift+H; visible in menu bar.
-        let settingsItem = NSMenuItem(title: "打开设置", action: #selector(showSettings), keyEquivalent: ",")
-        settingsItem.target = self
-        settingsItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(settingsItem)
-        let listenItem = NSMenuItem(title: "开始 / 停止录音", action: #selector(toggleListening), keyEquivalent: "s")
-        listenItem.target = self
-        listenItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(listenItem)
-        let toggleItem = NSMenuItem(title: "显示 / 隐藏字幕", action: #selector(toggleVisibility), keyEquivalent: "h")
-        toggleItem.target = self
-        toggleItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(toggleItem)
-        let historyItem = NSMenuItem(title: "回看最近 30 秒", action: #selector(showHistory), keyEquivalent: "H")
-        historyItem.target = self
-        historyItem.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(historyItem)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出 Glacier", action: #selector(quitApp), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
-        statusItem.menu = menu
+        statusItem.menu = GlacierMenu.make(target: self, settings: #selector(showSettings),
+            listening: #selector(toggleListening), visibility: #selector(toggleVisibility),
+            history: #selector(showHistory), quit: #selector(quitApp))
         NotificationCenter.default.addObserver(self, selector: #selector(positionPanel), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(audioChanged), name: .AVAudioEngineConfigurationChange, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping), name: NSWorkspace.willSleepNotification, object: nil)

@@ -417,6 +417,19 @@ merging. A fresh run must verify against the new base.
 - `Daily improvement` → `propose`: inspect the sanitized error and, if available,
   the `proposal-diagnostics` artifact. A rejected proposal leaves main and the
   roadmap unchanged. Three failed repair attempts still fail visibly.
+- HTTP 429 is not always a temporary rate limit. `credit_balance_exhausted`,
+  `insufficient_quota` and named
+  project/organization spending or usage limits require attention to the OpenAI
+  API account owning **the GitHub Actions secret**; a working key in the Mac app
+  does not establish that Actions uses the same key. Check API billing/credits
+  and project/organization limits, then manually run the workflow after resolving
+  the cause. Never put keys or provider error bodies in logs or issues.
+- Explicit `rate_limit_exceeded` / `slow_down` responses get at most three HTTP
+  attempts, honoring `Retry-After` (seconds or HTTP date) or exponential backoff
+  with jitter. Waits over 60 seconds, invalid delay headers or an exhausted
+  180-second request/retry budget stop safely. Quota, authentication, permission
+  and unrecognized errors are not retried. Diagnostics contain only allowlisted
+  error categories and fixed guidance; response messages/identifiers stay private.
 - `Build and verify` on a bot PR with **zero jobs** and an approval-expiry
   annotation did not compile Swift. Check the separate `workflow_run` build of
   main for actual native results; old expired run records are not rewritten.

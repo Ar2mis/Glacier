@@ -8,12 +8,16 @@ Python standard library only; Python >=3.9.
 import argparse
 import datetime as dt
 import difflib
+from email.utils import parsedate_to_datetime
 import json
+import math
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -21,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 180_000
 MAX_PROPOSAL = 240_000
 MAX_GENERATION_ATTEMPTS = 3
+MAX_API_ATTEMPTS = 3
+API_TIMEOUT = 180
+MAX_RETRY_DELAY = 60
 TASK_RE = re.compile(r"^- \[([ x])\] (DI-\d{2}): (.+)$", re.M)
 SECRET_RE = re.compile(
     r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|"
@@ -143,18 +150,83 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ImprovementError("API redirect refused.")
 
 
+def api_failure(error):
+    """Return static diagnostics only; never echo provider messages or identifiers."""
+    try:
+        data = json.loads(error.read(16_384))
+        detail = data.get('error') if isinstance(data, dict) else None
+        code = detail.get('code') if isinstance(detail, dict) else None
+        kind = detail.get('type') if isinstance(detail, dict) else None
+    except (ValueError, OSError):
+        code = kind = None
+    finally:
+        error.close()
+    # A concrete spending limit takes precedence over the broader quota type.
+    quota = {
+        'credit_balance_exhausted': 'API prepaid credits exhausted; restore credits in OpenAI API billing.',
+        'insufficient_quota': 'API quota/credits exhausted; check OpenAI API billing and limits for the project owning the Actions secret.',
+        'billing_hard_limit_reached': 'API billing limit reached; check OpenAI API billing and limits.',
+        'project_spend_limit_exceeded': 'Project spend limit reached; check the API project spend limit.',
+        'organization_spend_limit_exceeded': 'Organization spend limit reached; check the API organization spend limit.',
+        'organization_usage_limit_exceeded': 'Organization usage limit reached; check the approved API usage limit.',
+    }
+    reason = code if isinstance(code, str) and code in quota else kind
+    prefix = f'OpenAI request failed (HTTP {error.code})'
+    if isinstance(reason, str) and reason in quota:
+        return f'{prefix}: {reason}. {quota[reason]} No automatic retry; no changes applied.', False
+    if error.code == 429 and code in ('rate_limit_exceeded', 'slow_down'):
+        return f'{prefix}: {code}. Temporary rate limit.', True
+    if error.code == 401:
+        return f'{prefix}: authentication failed; check OPENAI_API_KEY in Actions secrets.', False
+    if error.code == 403:
+        return f'{prefix}: access denied; check API project/model permissions.', False
+    if error.code == 429:
+        return f'{prefix}: unrecognized rate/quota error; check API billing and limits. No automatic retry; response body withheld.', False
+    return f'{prefix}; response body withheld.', False
+
+
+def retry_delay(header, attempt):
+    if header is not None:
+        try:
+            delay = float(header)
+        except (TypeError, ValueError):
+            try:
+                delay = parsedate_to_datetime(header).timestamp() - time.time()
+            except (TypeError, ValueError, OverflowError):
+                return None  # Do not guess a shorter wait for a malformed header.
+        if not math.isfinite(delay):
+            return None
+        return max(0, delay)
+    return 2 ** attempt + random.uniform(0, 1)
+
+
 def call_api(body, key):
     require(bool(key and key.strip()), "Set OPENAI_API_KEY in the environment or Actions secret.")
     request = urllib.request.Request('https://api.openai.com/v1/responses',
         data=json.dumps(body).encode(), method='POST',
         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key})
-    try:
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=180) as response:
-            raw = response.read(MAX_PROPOSAL + 1)
-    except urllib.error.HTTPError as error:
-        raise ImprovementError(f"OpenAI request failed (HTTP {error.code}); response body withheld.") from None
-    except (urllib.error.URLError, TimeoutError):
-        raise ImprovementError("OpenAI connection failed or timed out; no files changed.") from None
+    opener = urllib.request.build_opener(NoRedirect)
+    deadline = time.monotonic() + API_TIMEOUT
+    for attempt in range(1, MAX_API_ATTEMPTS + 1):
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, 'OpenAI request/retry time budget exhausted; no changes applied.')
+        try:
+            with opener.open(request, timeout=remaining) as response:
+                raw = response.read(MAX_PROPOSAL + 1)
+            break
+        except urllib.error.HTTPError as error:
+            header = error.headers.get('Retry-After') if error.headers else None
+            message, retryable = api_failure(error)
+            if not retryable or attempt == MAX_API_ATTEMPTS:
+                suffix = ' Bounded retries exhausted; no changes applied.' if retryable else ''
+                raise ImprovementError(message + suffix) from None
+            delay = retry_delay(header, attempt)
+            if delay is None or delay > MAX_RETRY_DELAY or delay + 1 >= deadline - time.monotonic():
+                raise ImprovementError(message + ' Retry-After exceeds the safe retry budget or is invalid; retry later.') from None
+            print(f'OpenAI temporary rate limit; retry {attempt + 1}/{MAX_API_ATTEMPTS} in {delay:.1f}s.', flush=True)
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError):
+            raise ImprovementError("OpenAI connection failed or timed out; no files changed.") from None
     require(len(raw) <= MAX_PROPOSAL, "API response too large.")
     data = json.loads(raw)
     require(data.get('status') == 'completed', "API response incomplete; no changes applied.")

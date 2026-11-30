@@ -1,6 +1,7 @@
 """Offline safety/integration tests; no API calls and no real repo mutations."""
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -324,6 +325,89 @@ class ImprovementTests(unittest.TestCase):
             self.assertEqual(di.call_api(body, 'dummy')['summary'], 'example')
             request = opener.return_value.open.call_args.args[0]
             self.assertEqual(request.full_url, 'https://api.openai.com/v1/responses')
+
+
+class APIRecoveryTests(unittest.TestCase):
+    def failure(self, code='rate_limit_exceeded', kind='tokens', status=429, header=None, payload=None):
+        data = payload if payload is not None else json.dumps({'error': {
+            'code': code, 'type': kind, 'message': 'PRIVATE provider message must never appear'
+        }}).encode()
+        return di.urllib.error.HTTPError('https://api.openai.com/v1/responses', status,
+            'PRIVATE status text', {} if header is None else {'Retry-After': header}, io.BytesIO(data))
+
+    def success(self):
+        return io.BytesIO(json.dumps({'status': 'completed', 'output': [{
+            'type': 'message', 'content': [{'type': 'output_text', 'text': '{"summary":"ok","edits":[]}'}]
+        }]}).encode())
+
+    def test_quota_and_spending_limits_never_retry(self):
+        for code in ('credit_balance_exhausted', 'insufficient_quota', 'billing_hard_limit_reached',
+                     'project_spend_limit_exceeded', 'organization_spend_limit_exceeded',
+                     'organization_usage_limit_exceeded'):
+            with self.subTest(code=code), patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
+                opener.return_value.open.side_effect = self.failure(code, 'insufficient_quota')
+                with self.assertRaises(di.ImprovementError) as caught:
+                    di.call_api({}, 'dummy')
+                self.assertIn(code, str(caught.exception))
+                self.assertNotIn('PRIVATE', str(caught.exception))
+                self.assertEqual(opener.return_value.open.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_quota_type_takes_precedence_over_rate_code(self):
+        message, retryable = di.api_failure(self.failure(kind='insufficient_quota'))
+        self.assertFalse(retryable)
+        self.assertIn('insufficient_quota', message)
+
+    def test_rate_limit_respects_retry_after_then_returns_proposal(self):
+        with patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
+            opener.return_value.open.side_effect = [self.failure(header='12'), self.success()]
+            self.assertEqual(di.call_api({}, 'dummy')['summary'], 'ok')
+            self.assertEqual(opener.return_value.open.call_count, 2)
+            sleep.assert_called_once_with(12)
+
+    def test_retries_are_bounded_with_backoff_and_jitter(self):
+        with patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep, patch.object(di.random, 'uniform', return_value=0.5):
+            opener.return_value.open.side_effect = [self.failure('slow_down') for _ in range(3)]
+            with self.assertRaisesRegex(di.ImprovementError, 'Bounded retries exhausted'):
+                di.call_api({}, 'dummy')
+            self.assertEqual(opener.return_value.open.call_count, 3)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [2.5, 4.5])
+
+    def test_unknown_malformed_and_auth_errors_are_redacted_without_retry(self):
+        failures = [self.failure(code='PRIVATE', kind='PRIVATE'), self.failure(payload=b'PRIVATE html'),
+                    self.failure(payload=b'{"error":[]}'), self.failure(payload=b'[]'),
+                    self.failure(code=['PRIVATE'], kind={'PRIVATE': 'data'}),
+                    self.failure(status=401), self.failure(status=403)]
+        for error in failures:
+            with self.subTest(status=error.code), patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
+                opener.return_value.open.side_effect = error
+                with self.assertRaises(di.ImprovementError) as caught:
+                    di.call_api({}, 'dummy')
+                self.assertNotIn('PRIVATE', str(caught.exception))
+                self.assertEqual(opener.return_value.open.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_long_or_invalid_retry_after_stops_without_early_retry(self):
+        for header in ('3600', 'PRIVATE invalid', 'nan', 'inf'):
+            with self.subTest(header=header), patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
+                opener.return_value.open.side_effect = self.failure(header=header)
+                with self.assertRaisesRegex(di.ImprovementError, 'safe retry budget') as caught:
+                    di.call_api({}, 'dummy')
+                self.assertNotIn('PRIVATE', str(caught.exception))
+                sleep.assert_not_called()
+                self.assertEqual(opener.return_value.open.call_count, 1)
+
+    def test_retry_after_http_date(self):
+        with patch.object(di.time, 'time', return_value=0):
+            self.assertEqual(di.retry_delay('Thu, 01 Jan 1970 00:00:30 GMT', 1), 30)
+
+    def test_retries_share_request_timeout_budget(self):
+        with patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep, patch.object(di.time, 'monotonic', side_effect=[0, 1, 175]):
+            opener.return_value.open.side_effect = self.failure(header='10')
+            with self.assertRaisesRegex(di.ImprovementError, 'safe retry budget'):
+                di.call_api({}, 'dummy')
+            self.assertEqual(opener.return_value.open.call_args.kwargs['timeout'], 179)
+            sleep.assert_not_called()
 
 
 if __name__ == '__main__':

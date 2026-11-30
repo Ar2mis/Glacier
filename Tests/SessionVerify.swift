@@ -104,8 +104,15 @@ actor ConcurrentCalls {
         check(model.visible && !model.running, "demo preview is visible")
         model.receive(snapshot("", active: nil))
         check(model.visible && !model.running, "unknown observation does not hide intentional preview")
+        let previewEnglish = model.english
+        model.receive(snapshot("Unconfirmed observer text must not replace a preview.", active: nil))
+        check(model.visible && !model.running && model.english == previewEnglish,
+              "unknown observer text cannot overwrite an intentional preview")
         model.receive(snapshot("", active: false))
-        check(!model.visible && !model.running, "explicit stop closes preview")
+        check(model.visible && !model.running, "idle stopped observation preserves preview")
+        model.stop()
+        check(!model.visible && !model.running, "user Stop closes preview")
+        await waitUntil("preview Stop completes") { !model.busy }
         model.receive(snapshot("", active: nil))
         check(!model.visible && !model.running, "unknown after stop remains stopped")
         // status and overlays are unaffected by repeated nil
@@ -412,27 +419,26 @@ actor ConcurrentCalls {
         await waitUntil("startup failure visible at ice") { !startupError.isEmpty }
         check(startupError.contains("无法开始") && !starting.running && !starting.preparingCapture, "startup failures are surfaced without opening Settings or falsely recording")
 
-        // Keyboard shortcut regression test for menu item selectors
-        // Simulate menu item action for settings (Cmd+,) and history (Cmd+Shift+H)
+        // Exercise the production menu factory and real AppKit action dispatch.
         final class ShortcutAppDelegate: NSObject {
             var didShowSettings = false
             var didShowHistory = false
             @objc func showSettings() { didShowSettings = true }
             @objc func showHistory() { didShowHistory = true }
+            @objc func unusedAction() {}
         }
+        _ = NSApplication.shared
         let delegate = ShortcutAppDelegate()
-        let menu = NSMenu()
-        let settingsItem = NSMenuItem(title: "打开设置", action: #selector(ShortcutAppDelegate.showSettings), keyEquivalent: ",")
-        settingsItem.target = delegate
-        settingsItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(settingsItem)
-        let historyItem = NSMenuItem(title: "回看最近 30 秒", action: #selector(ShortcutAppDelegate.showHistory), keyEquivalent: "H")
-        historyItem.target = delegate
-        historyItem.keyEquivalentModifierMask = [.command, .shift]
-        menu.addItem(historyItem)
-        // Simulate selector invocation
-        settingsItem.performClick(nil)
-        historyItem.performClick(nil)
+        let menu = GlacierMenu.make(target: delegate, settings: #selector(ShortcutAppDelegate.showSettings),
+            listening: #selector(ShortcutAppDelegate.unusedAction), visibility: #selector(ShortcutAppDelegate.unusedAction),
+            history: #selector(ShortcutAppDelegate.showHistory), quit: #selector(ShortcutAppDelegate.unusedAction))
+        let settingsItem = menu.items[0], historyItem = menu.items[3]
+        check(settingsItem.keyEquivalent == "," && settingsItem.keyEquivalentModifierMask == [.command],
+              "production Settings shortcut is Cmd+comma")
+        check(historyItem.keyEquivalent == "h" && historyItem.keyEquivalentModifierMask == [.command, .shift],
+              "production History shortcut is Cmd+Shift+H")
+        menu.performActionForItem(at: 0)
+        menu.performActionForItem(at: 3)
         check(delegate.didShowSettings, "Cmd+, menu item invokes showSettings selector")
         check(delegate.didShowHistory, "Cmd+Shift+H menu item invokes showHistory selector")
 

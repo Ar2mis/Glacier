@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-11-30 — Diagnose daily API failures and repair native regressions
+
+- All eight scheduled proposals on November 23–30 failed with HTTP 429 before
+  generating a patch. Historical logs withheld the error category. Add safe
+  quota/spending-limit/authentication diagnostics and bounded retries only for
+  explicit temporary rate limits, respecting Retry-After and a shared retry
+  budget. No response messages, keys or account identifiers enter diagnostics.
+- Add offline regressions for quota/no-retry behavior, redaction, malformed
+  responses, delay headers, exhaustion and timeout budgets. Unsuccessful runs
+  still fail visibly and leave roadmap completion and main untouched.
+- Fix the DI-09 preview regression: idle observations preserve a deliberate
+  preview, unknown transcript text only updates an active session, and user Stop
+  closes the preview. Test these through actual CaptionModel entry points.
+- Fix DI-10's nonexistent NSMenuItem.performClick test API. Share production menu
+  construction with tests, verify shortcut bindings and dispatch actions using
+  NSMenu.performActionForItem(at:). This compile error also prevented the local
+  updater from replacing the previously installed Dev app.
+- Preserve the existing daily schedule, scheduled-only jitter, Ubuntu merge
+  gate and post-merge native Mac/iOS verification. DI-11 remains pending; this
+  repair does not claim that the API account quota has been restored.
+- Verification: 50 portable Python tests, 67 native session simulations, 36
+  streaming checks, Core/caption/pipeline/soak tests and independent Word export
+  readers passed locally. APP_STORE compilation, signed entitlements and sandbox
+  storage smoke passed with the installed Mac SDK; full Xcode target/Archive
+  verification remains separate. API billing recovery is an external requirement.
+
 ## 2026-11-20 — Repair daily proposal generation and verify bot merges natively
 
 - Diagnose November 15, 16 and 19 proposal failures as non-matching generated
