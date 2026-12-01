@@ -458,6 +458,23 @@ actor ConcurrentCalls {
         check(await localSlowCalls.count() == 0, "slow successful GPT response is displayed without local fallback")
         slowCloud.receive(snapshot("", active: false))
 
+        check(CaptionSizing.fontSize.clamped(.nan) == 24 && CaptionSizing.bottom.clamped(.infinity) == 36 &&
+              CaptionSizing.width.clamped(-Double.infinity) == 0.82,
+              "non-finite caption preferences restore the defaults")
+        check(CaptionSizing.fontSize.clamped(1000) == 38 && CaptionSizing.bottom.clamped(-20) == 8 &&
+              CaptionSizing.width.clamped(10) == 0.96, "persisted preferences are clamped to the slider limits")
+        check(CaptionSizing.fontSize.clamped(nil) == 24 && CaptionSizing.width.clamped(0.71) == 0.71,
+              "missing preferences use defaults and valid choices are preserved")
+        let secondaryScreen = CGRect(x: -640, y: 100, width: 320, height: 240)
+        let insetFrame = CaptionPanelLayout.frame(in: secondaryScreen, fraction: 99, bottom: 999, desiredHeight: 180)
+        check(secondaryScreen.contains(insetFrame) && insetFrame.midX == secondaryScreen.midX &&
+              insetFrame.maxY == secondaryScreen.maxY && insetFrame.width == 296,
+              "large saved offsets keep the panel inside a small secondary screen")
+        let primaryScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let ordinaryFrame = CaptionPanelLayout.frame(in: primaryScreen, fraction: 0.75, bottom: 36, desiredHeight: 140)
+        check(ordinaryFrame == CGRect(x: 180, y: 36, width: 1080, height: 140),
+              "regular caption sizing and position retain the chosen width and offset")
+
         let report: [String: Any] = ["tested_at": ISO8601DateFormatter().string(from: Date()), "microphone_used": false,
             "real_wispr_recording_started": false, "translator": "deterministic simulated service", "checks": passed, "count": passed.count]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: ".build/session-report.json"))

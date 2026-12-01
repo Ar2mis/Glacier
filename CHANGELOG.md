@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-01 — Keep the caption panel within the display
+
+- Complete DI-11 manually after the daily proposal stopped at an exhausted API
+  credit balance. Restore defaults for missing or non-finite caption sizing
+  preferences and clamp saved values to the same limits used by the controls.
+- Keep the panel on the selected display when a saved bottom offset would place
+  it offscreen. Cover small secondary screens and ordinary placement in native
+  tests without changing transparent or click-through behavior.
+
 ## 2026-11-30 — Diagnose daily API failures and repair native regressions
 
 - All eight scheduled proposals on November 23–30 failed with HTTP 429 before

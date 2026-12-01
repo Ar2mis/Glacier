@@ -54,7 +54,7 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-10: Add keyboard shortcuts for opening settings and the 30-second history window.
   - Files: Sources/App.swift, Tests/SessionVerify.swift
   - Acceptance: Expose menu key equivalents and test action routing without starting recording; no new global input-monitoring permissions.
-- [ ] DI-11: Clamp persisted caption sizing and offsets to valid screen-safe ranges.
+- [x] DI-11: Clamp persisted caption sizing and offsets to valid screen-safe ranges.
   - Files: Sources/App.swift, Tests/SessionVerify.swift
   - Acceptance: Handle non-finite and out-of-range saved values in a pure helper with tests; preserve transparent, click-through captions.
 - [ ] DI-12: Strengthen archive translation coverage validation against duplicate or unexpected IDs.

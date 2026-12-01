@@ -10,6 +10,44 @@ import GlacierCore
 typealias CaptionTranslationOperation = @Sendable (String, [TranslationPair], String,
     @escaping @Sendable (String) async -> Void) async throws -> String
 
+enum CaptionSizing {
+    case fontSize, bottom, width
+
+    var range: ClosedRange<Double> {
+        switch self {
+        case .fontSize: return 18...38
+        case .bottom: return 8...220
+        case .width: return 0.45...0.96
+        }
+    }
+
+    var defaultValue: Double {
+        switch self {
+        case .fontSize: return 24
+        case .bottom: return 36
+        case .width: return 0.82
+        }
+    }
+
+    func clamped(_ value: Double?) -> Double {
+        guard let value, value.isFinite else { return defaultValue }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+enum CaptionPanelLayout {
+    static func width(in screen: CGRect, fraction: Double) -> CGFloat {
+        min(max(1, screen.width - 24), screen.width * CaptionSizing.width.clamped(fraction))
+    }
+
+    static func frame(in screen: CGRect, fraction: Double, bottom: Double, desiredHeight: CGFloat) -> CGRect {
+        let width = width(in: screen, fraction: fraction)
+        let height = min(screen.height * 0.4, max(1, desiredHeight))
+        let offset = min(CaptionSizing.bottom.clamped(bottom), screen.height - height)
+        return CGRect(x: screen.midX - width / 2, y: screen.minY + offset, width: width, height: height)
+    }
+}
+
 @MainActor
 final class CaptionModel: ObservableObject {
     @Published var english = "Your lecture, with subtitles."
@@ -40,9 +78,9 @@ final class CaptionModel: ObservableObject {
     var showSettingsRequested: (() -> Void)?
     private var quickTask: Task<Void, Never>?
     @Published var visible = false
-    @Published var fontSize = UserDefaults.standard.double(forKey: "fontSize").nonzero(or: 24) { didSet { save("fontSize", fontSize) } }
-    @Published var bottom = UserDefaults.standard.double(forKey: "bottom").nonzero(or: 36) { didSet { save("bottom", bottom) } }
-    @Published var width = UserDefaults.standard.double(forKey: "width").nonzero(or: 0.82) { didSet { save("width", width) } }
+    @Published var fontSize = CaptionSizing.fontSize.clamped(UserDefaults.standard.object(forKey: "fontSize") as? Double) { didSet { save("fontSize", fontSize) } }
+    @Published var bottom = CaptionSizing.bottom.clamped(UserDefaults.standard.object(forKey: "bottom") as? Double) { didSet { save("bottom", bottom) } }
+    @Published var width = CaptionSizing.width.clamped(UserDefaults.standard.object(forKey: "width") as? Double) { didSet { save("width", width) } }
     @Published var opacity = UserDefaults.standard.double(forKey: "opacity").nonzero(or: 0.82) { didSet { save("opacity", opacity) } }
     @Published var screenIndex = 0
     @Published var englishFont = UserDefaults.standard.string(forKey: "englishFont") ?? "Times New Roman" {
@@ -1005,9 +1043,9 @@ struct SettingsView: View {
             ArchiveControls(model: model, archive: model.archive)
             fontControls
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 15) {
-                GridRow { Text("字幕字号"); Slider(value: $model.fontSize, in: 18...38, step: 1); Text("\(Int(model.fontSize))") }
-                GridRow { Text("底部距离"); Slider(value: $model.bottom, in: 8...220, step: 1); Text("\(Int(model.bottom))") }
-                GridRow { Text("字幕宽度"); Slider(value: $model.width, in: 0.45...0.96); Text("\(Int(model.width * 100))%") }
+                GridRow { Text("字幕字号"); Slider(value: $model.fontSize, in: CaptionSizing.fontSize.range, step: 1); Text("\(Int(model.fontSize))") }
+                GridRow { Text("底部距离"); Slider(value: $model.bottom, in: CaptionSizing.bottom.range, step: 1); Text("\(Int(model.bottom))") }
+                GridRow { Text("字幕宽度"); Slider(value: $model.width, in: CaptionSizing.width.range); Text("\(Int(model.width * 100))%") }
                 GridRow {
                     Text("阴影宽度")
                     Slider(value: $model.shadowWidth, in: 0...8, step: 0.5)
@@ -1286,13 +1324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !screens.isEmpty else { return }
         let screen = screens[max(0, min(model.screenIndex, screens.count - 1))]
         let frame = screen.frame
-        let width = min(frame.width - 24, frame.width * model.width)
+        guard frame.width > 0, frame.height > 0 else { return }
+        let textWidth = max(1, CaptionPanelLayout.width(in: frame, fraction: model.width) - 62)
         let englishHeight = CaptionFonts.height(model.english, family: model.englishFont, size: model.displayFontSize,
-                                               bold: model.englishBold || model.titleMode, width: width - 62)
+                                               bold: model.englishBold || model.titleMode, width: textWidth)
         let chineseHeight = CaptionFonts.height(model.chinese, family: model.chineseFont, size: model.displayFontSize,
-                                               bold: model.chineseBold || model.titleMode, width: width - 62)
-        let height = min(frame.height * 0.4, max(model.displayFontSize * 2.8 + 32, englishHeight + chineseHeight + 48 + (model.translationCatchingUp ? 19 : 0)))
-        panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.minY + model.bottom, width: width, height: height), display: true)
+                                               bold: model.chineseBold || model.titleMode, width: textWidth)
+        let height = max(model.displayFontSize * 2.8 + 32, englishHeight + chineseHeight + 48 + (model.translationCatchingUp ? 19 : 0))
+        panel.setFrame(CaptionPanelLayout.frame(in: frame, fraction: model.width, bottom: model.bottom, desiredHeight: height), display: true)
         if model.visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
     }
     @objc func showHistory() {
