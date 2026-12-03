@@ -45,10 +45,33 @@ struct ArchiveVerify {
         precondition(parts.map(\.text).joined() == english)
         precondition(parts.map(\.id) == Array(0..<parts.count))
         precondition(ArchiveText.safeName("../../Course: Name/Unit") == "Course  Name Unit")
-        do {
-            try ArchiveText.validate(.init(translations: [], notes: []), for: parts)
-            fatalError("Missing full-text translation accepted")
-        } catch {}
+        precondition(ArchiveText.safeName("  ..  ") == "课堂记录")
+        precondition(ArchiveText.safeName("CON.txt") == "_CON.txt")
+        precondition(ArchiveText.safeName("lpt²") == "_lpt²")
+        precondition(ArchiveText.safeName("实验课：第 1 周") == "实验课：第 1 周")
+        let glyph = "👩‍🔬"
+        let longCourse = "生物课" + String(repeating: glyph, count: 90)
+        let safeCourse = ArchiveText.safeName(longCourse)
+        precondition(safeCourse == "生物课" + String(repeating: glyph, count: 15))
+        precondition(safeCourse.decomposedStringWithCanonicalMapping.utf8.count <= 180)
+        let decomposed = ArchiveText.safeName(String(repeating: "é", count: 90))
+        precondition(decomposed.count == 60)
+
+        let answers = parts.map { TranslatedPart(id: $0.id, chinese: "有效译文。") }
+        try ArchiveText.validate(.init(translations: Array(answers.reversed()), notes: []), for: parts)
+        for (translations, diagnostic) in [
+            (Array(answers.dropFirst()), "缺少分段 ID 0"),
+            (answers + [answers[0]], "重复分段 ID 0"),
+            (answers + [.init(id: -1, chinese: "多余分段")], "未知分段 ID -1"),
+            ([.init(id: 0, chinese: " \n\t")] + Array(answers.dropFirst()), "分段 ID 0 内容为空")
+        ] {
+            do {
+                try ArchiveText.validate(.init(translations: translations, notes: []), for: parts)
+                fatalError("Invalid translation accepted: \(diagnostic)")
+            } catch {
+                precondition(error.localizedDescription.contains(diagnostic), error.localizedDescription)
+            }
+        }
         var job = ArchiveJob(created: Date(timeIntervalSince1970: 1_791_000_000), course: "测试课程", wisprTitle: "Test lecture", english: english, glossary: "", parts: parts)
         job.translations = parts.map { .init(id: $0.id, chinese: "测试译文第\($0.id + 1)段。随机实验比较干预组和对照组。随机分配有助于使两组在干预前具有可比性。通过比较两组的平均结果，可以估计干预效果。此内容用于验证文档排版和全文分段顺序。") }
         job.digest = .init(title: "随机实验与因果推断", chineseSummary: [
@@ -67,10 +90,22 @@ struct ArchiveVerify {
                 .init(title: "政策解释", points: ["报告证据范围", "说明适用条件", "避免过度推广"]),
                 .init(title: "课后复习", points: ["回看完整英文原文", "核对完整中文译文", "整理关键知识点"])])
         job.source = "WhisperKit · On device"
+        var invalidJob = job
+        invalidJob.translations[0] = .init(id: 0, chinese: " \n")
+        do {
+            _ = try WordExporter.export(invalidJob, desktop: FileManager.default.temporaryDirectory)
+            fatalError("Word export accepted a blank translation from a stored checkpoint")
+        } catch {
+            precondition(error.localizedDescription.contains("分段 ID 0 内容为空"))
+        }
         let output = try WordExporter.export(job, desktop: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
+        precondition(output.lastPathComponent.hasSuffix(" \(job.id.uuidString.prefix(6)).docx"))
         print("PASS: exact English reconstruction, numbered translation coverage, safe filenames and Word export")
         print(output.path)
-        let englishOnly = try WordExporter.exportEnglish(english, course: "Offline English", id: UUID(), directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
+        let offlineID = UUID()
+        let englishOnly = try WordExporter.exportEnglish(english, course: longCourse, id: offlineID, directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
+        precondition(englishOnly.deletingLastPathComponent().lastPathComponent == safeCourse)
+        precondition(englishOnly.lastPathComponent == "English-\(offlineID.uuidString).docx")
         try englishOnly.path.write(toFile: ".build/offline-archive-output-path.txt", atomically: true, encoding: .utf8)
         try output.path.write(toFile: ".build/archive-output-path.txt", atomically: true, encoding: .utf8)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("GlacierArchiveRetry-\(UUID().uuidString)")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-03 — Harden lecture exports
+
+- Complete DI-12 and DI-13 manually while the daily workflow is blocked by the
+  OpenAI API credit balance.
+- Report missing, duplicate, unknown or blank translation parts by ID. Validate
+  restored checkpoints before exporting a complete Word document.
+- Keep Chinese and compound emoji intact when shortening course and title
+  components. Avoid reserved device names and leave room for the export suffix.
+
 ## 2026-12-01 — Keep the caption panel within the display
 
 - Complete DI-11 manually after the daily proposal stopped at an exhausted API

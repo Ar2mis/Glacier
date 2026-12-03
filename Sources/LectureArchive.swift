@@ -61,16 +61,48 @@ enum ArchiveText {
         return pieces
     }
     static func validate(_ batch: TranslationBatch, for parts: [TranscriptPart]) throws {
-        let expected = parts.map(\.id).sorted()
-        guard batch.translations.map(\.id).sorted() == expected,
-              batch.translations.allSatisfy({ !$0.chinese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            throw CaptionError.message("全文翻译缺少分段或出现重复，已保留进度，未导出不完整文档。")
+        let expected = Set(parts.map(\.id))
+        guard expected.count == parts.count else {
+            throw CaptionError.message("原文含有重复分段 ID，无法校验全文翻译。")
+        }
+        var seen = Set<Int>()
+        for part in batch.translations {
+            guard expected.contains(part.id) else {
+                throw CaptionError.message("全文翻译含有未知分段 ID \(part.id)。")
+            }
+            guard seen.insert(part.id).inserted else {
+                throw CaptionError.message("全文翻译含有重复分段 ID \(part.id)。")
+            }
+            guard !part.chinese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw CaptionError.message("全文翻译的分段 ID \(part.id) 内容为空。")
+            }
+        }
+        if let firstMissing = expected.subtracting(seen).min() {
+            throw CaptionError.message("全文翻译缺少分段 ID \(firstMissing)。")
         }
     }
     static func safeName(_ value: String) -> String {
-        let cleaned = value.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || "/\\:".unicodeScalars.contains($0) ? " " : String($0) }.joined()
-        let result = String(cleaned.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))).prefix(90))
-        return result.isEmpty ? "课堂记录" : result
+        let forbidden = CharacterSet(charactersIn: "<>:\"/\\|?*")
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))
+        let cleaned = value.unicodeScalars.map {
+            $0.properties.generalCategory == .control || forbidden.contains($0) ? " " : String($0)
+        }.joined()
+        // Count decomposed UTF-8 bytes conservatively and keep room for the
+        // timestamp, archive ID and extension added by the Word exporter.
+        var result = ""
+        var bytes = 0
+        for character in cleaned.trimmingCharacters(in: edges).prefix(90) {
+            let size = String(character).decomposedStringWithCanonicalMapping.utf8.count
+            guard bytes + size <= 180 else { break }
+            result.append(character)
+            bytes += size
+        }
+        result = result.trimmingCharacters(in: edges)
+        guard !result.isEmpty else { return "课堂记录" }
+        let stem = result.components(separatedBy: ".")[0].trimmingCharacters(in: .whitespaces).uppercased()
+        let devices = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        let numberedDevice = stem.range(of: #"^(COM|LPT)[1-9¹²³]$"#, options: .regularExpression) != nil
+        return devices.contains(stem) || numberedDevice ? "_" + result : result
     }
 }
 
@@ -216,9 +248,7 @@ final class LectureArchive: ObservableObject {
                         job.notes += translated.notes
                         try persist(job)
                     }
-                    guard job.translations.map(\.id).sorted() == job.parts.map(\.id) else {
-                        throw CaptionError.message("全文覆盖检查失败，尚不能导出。")
-                    }
+                    try ArchiveText.validate(.init(translations: job.translations, notes: []), for: job.parts)
                     if job.digest == nil {
                         status = "正在生成中文总结、思维导图和英文知识点提纲…"
                         let input: [String: Any] = ["course_name": job.course, "wispr_title": job.wisprTitle, "all_batch_notes": job.notes]

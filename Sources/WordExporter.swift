@@ -29,10 +29,10 @@ enum WordExporter {
         "<w:p><w:pPr><w:pStyle w:val=\"\(style)\"/>\(newPage ? "<w:pageBreakBefore/>" : "")</w:pPr><w:r><w:t xml:space=\"preserve\">\(xml(text))</w:t></w:r></w:p>"
     }
     @MainActor static func export(_ job: ArchiveJob, desktop: URL) throws -> URL {
-        guard let digest = job.digest, job.translations.map(\.id).sorted() == job.parts.map(\.id),
-              job.parts.map(\.text).joined() == job.english else {
+        guard let digest = job.digest, job.parts.map(\.text).joined() == job.english else {
             throw CaptionError.message("文档完整性校验失败，未保存为完整课堂记录。")
         }
+        try ArchiveText.validate(.init(translations: job.translations, notes: []), for: job.parts)
         let folder = desktop.appendingPathComponent(ArchiveText.safeName(job.course.isEmpty ? digest.title : job.course), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let formatter = DateFormatter(); formatter.dateFormat = "yyyy-MM-dd HHmmss"

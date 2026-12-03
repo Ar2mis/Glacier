@@ -57,10 +57,10 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-11: Clamp persisted caption sizing and offsets to valid screen-safe ranges.
   - Files: Sources/App.swift, Tests/SessionVerify.swift
   - Acceptance: Handle non-finite and out-of-range saved values in a pure helper with tests; preserve transparent, click-through captions.
-- [ ] DI-12: Strengthen archive translation coverage validation against duplicate or unexpected IDs.
+- [x] DI-12: Strengthen archive translation coverage validation against duplicate or unexpected IDs.
   - Files: Sources/LectureArchive.swift, Tests/ArchiveVerify.swift
   - Acceptance: Reject duplicate, missing, unexpected and whitespace-only translations with precise errors; retain exact English reconstruction.
-- [ ] DI-13: Make export filenames robust to reserved names and very long Unicode course titles.
+- [x] DI-13: Make export filenames robust to reserved names and very long Unicode course titles.
   - Files: Sources/LectureArchive.swift, Tests/ArchiveVerify.swift
   - Acceptance: Bound filename length without splitting graphemes; prevent empty or dot-only names; preserve Chinese titles and uniqueness suffixes.
 - [ ] DI-14: Add a Markdown study-note companion to the Word export.
