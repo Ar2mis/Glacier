@@ -63,7 +63,7 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-13: Make export filenames robust to reserved names and very long Unicode course titles.
   - Files: Sources/LectureArchive.swift, Tests/ArchiveVerify.swift
   - Acceptance: Bound filename length without splitting graphemes; prevent empty or dot-only names; preserve Chinese titles and uniqueness suffixes.
-- [ ] DI-14: Add a Markdown study-note companion to the Word export.
+- [x] DI-14: Add a Markdown study-note companion to the Word export.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Save summary, English outline, full English then full Chinese alongside DOCX; escape Markdown structure and test content ordering.
 - [ ] DI-15: Improve Word document pagination and accessibility of study notes.

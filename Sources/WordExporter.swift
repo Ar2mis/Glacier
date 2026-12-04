@@ -28,6 +28,39 @@ enum WordExporter {
     private static func paragraph(_ text: String, style: String = "Normal", newPage: Bool = false) -> String {
         "<w:p><w:pPr><w:pStyle w:val=\"\(style)\"/>\(newPage ? "<w:pageBreakBefore/>" : "")</w:pPr><w:r><w:t xml:space=\"preserve\">\(xml(text))</w:t></w:r></w:p>"
     }
+    private static func markdownText(_ text: String) -> String {
+        let punctuation = Set("\\`*_{}[]<>()#+-.!|&~")
+        let line = text.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return line.map { punctuation.contains($0) ? "\\" + String($0) : String($0) }.joined()
+    }
+    private static func markdownTranscript(_ text: String) -> String {
+        // A fence longer than any backtick run preserves literal transcript text.
+        let longestRun = text.utf8.split(whereSeparator: { $0 != 96 }).map(\.count).max() ?? 0
+        let fence = String(repeating: "`", count: max(3, longestRun + 1))
+        let separator = text.hasSuffix("\n") ? "" : "\n"
+        return "\(fence)\n\(text)\(separator)\(fence)"
+    }
+    private static func writeMarkdownIfMissing(_ job: ArchiveJob, digest: LectureDigest, nextTo output: URL) throws {
+        let companion = output.deletingPathExtension().appendingPathExtension("md")
+        guard !FileManager.default.fileExists(atPath: companion.path) else { return }
+        let title = job.course.isEmpty ? digest.title : job.course + " " + digest.title
+        var sections = ["# " + markdownText(title)]
+        if let warning = job.captureWarning {
+            sections += ["## 录音恢复说明", markdownText(warning), "以下内容仅覆盖已保存的转录。"]
+        }
+        sections.append("## 中文课堂总结")
+        sections += digest.chineseSummary.map(markdownText)
+        sections.append("## Key Knowledge Outline")
+        for branch in digest.englishOutline {
+            sections.append("### " + markdownText(branch.title))
+            sections.append(branch.points.map { "- " + markdownText($0) }.joined(separator: "\n"))
+        }
+        sections += ["## 完整英文转录", markdownTranscript(job.english), "## 完整中文翻译"]
+        let chinese = job.translations.sorted { $0.id < $1.id }.map(\.chinese).joined(separator: "\n\n")
+        sections.append(markdownTranscript(chinese))
+        try (sections.joined(separator: "\n\n") + "\n").write(to: companion, atomically: true, encoding: .utf8)
+    }
     @MainActor static func export(_ job: ArchiveJob, desktop: URL) throws -> URL {
         guard let digest = job.digest, job.parts.map(\.text).joined() == job.english else {
             throw CaptionError.message("文档完整性校验失败，未保存为完整课堂记录。")
@@ -38,7 +71,10 @@ enum WordExporter {
         let formatter = DateFormatter(); formatter.dateFormat = "yyyy-MM-dd HHmmss"
         let name = "\(formatter.string(from: job.created)) \(ArchiveText.safeName(digest.title)) \(job.id.uuidString.prefix(6))"
         let output = folder.appendingPathComponent(name + ".docx")
-        if FileManager.default.fileExists(atPath: output.path) { return output }
+        if FileManager.default.fileExists(atPath: output.path) {
+            try writeMarkdownIfMissing(job, digest: digest, nextTo: output)
+            return output
+        }
         let working = FileManager.default.temporaryDirectory.appendingPathComponent("lecture-docx-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: working, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: working) }
@@ -103,6 +139,7 @@ enum WordExporter {
         let paths = ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/footer1.xml", "word/_rels/document.xml.rels", "word/media/mindmap.png"]
         let entries = try paths.map { ($0, try Data(contentsOf: working.appendingPathComponent($0))) }
         try StoredZip.archive(entries).write(to: output, options: .atomic)
+        try writeMarkdownIfMissing(job, digest: digest, nextTo: output)
         return output
     }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-04 — Export Markdown study notes alongside Word
+
+- Complete DI-14 manually. A full lecture export includes a matching Markdown
+  file with the Chinese summary, English outline and full transcripts in English
+  then Chinese. Notes are escaped and transcript text stays literal.
+- Retrying an export can fill in a missing companion without recreating the Word
+  file or replacing a Markdown file that already exists.
+
 ## 2026-12-03 — Harden lecture exports
 
 - Complete DI-12 and DI-13 manually while the daily workflow is blocked by the

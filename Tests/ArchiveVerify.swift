@@ -40,7 +40,7 @@ struct ArchiveVerify {
 
         let english = (1...22).map { index in
             "Speaker 1 [00:\(String(format: "%02d", index))]\nExample \(index). A randomized experiment compares a treatment group with a control group. Random assignment helps make the groups comparable before treatment. The estimated effect is the difference in their average outcomes."
-        }.joined(separator: "\n\n")
+        }.joined(separator: "\n\n") + "\n\n```\n# A literal transcript line."
         let parts = ArchiveText.parts(english, limit: 700)
         precondition(parts.map(\.text).joined() == english)
         precondition(parts.map(\.id) == Array(0..<parts.count))
@@ -79,7 +79,7 @@ struct ArchiveVerify {
             "随机分配的作用是在期望意义上平衡两组的初始特征。分析时需要区分平均效果和个体差异，并结合实施过程理解结果。",
             "本测试资料用于检查英文原文与中文译文是否分别连续保存，并检验思维导图、英文提纲和多页文档的版式。"],
             englishOutline: [
-                .init(title: "Random assignment", points: ["Participants are assigned to groups by chance.", "Assignment supports comparability before treatment."]),
+                .init(title: "Random assignment [notes]", points: ["Participants are assigned to groups by chance.", "# Literal heading and <script> text."]),
                 .init(title: "Estimating effects", points: ["Compare average outcomes across groups.", "Distinguish average effects from individual differences."]),
                 .init(title: "Interpreting evidence", points: ["Consider implementation and study assumptions.", "Keep the complete source transcript for review."])],
             mindMap: [
@@ -100,6 +100,21 @@ struct ArchiveVerify {
         }
         let output = try WordExporter.export(job, desktop: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
         precondition(output.lastPathComponent.hasSuffix(" \(job.id.uuidString.prefix(6)).docx"))
+        let markdownURL = output.deletingPathExtension().appendingPathExtension("md")
+        let markdown = try String(contentsOf: markdownURL, encoding: .utf8)
+        let headings = ["## 中文课堂总结", "## Key Knowledge Outline", "## 完整英文转录", "## 完整中文翻译"]
+        let positions = headings.compactMap { markdown.range(of: "\n\($0)\n")?.lowerBound }
+        precondition(positions.count == headings.count && positions == positions.sorted())
+        precondition(markdown.contains("### Random assignment \\[notes\\]"))
+        precondition(markdown.contains("- \\# Literal heading and \\<script\\> text\\."))
+        precondition(markdown.contains("````\n\(english)\n````"))
+        let chinese = job.translations.map(\.chinese).joined(separator: "\n\n")
+        precondition(markdown.contains("## 完整中文翻译\n\n```\n\(chinese)\n```"))
+        try FileManager.default.removeItem(at: markdownURL)
+        let recoveredOutput = try WordExporter.export(job, desktop: output.deletingLastPathComponent().deletingLastPathComponent())
+        let recoveredMarkdown = try String(contentsOf: markdownURL, encoding: .utf8)
+        precondition(recoveredOutput == output && recoveredMarkdown == markdown)
+        print("PASS: Markdown companion preserves both transcripts, escapes study notes and recovers a missing companion")
         print("PASS: exact English reconstruction, numbered translation coverage, safe filenames and Word export")
         print(output.path)
         let offlineID = UUID()
