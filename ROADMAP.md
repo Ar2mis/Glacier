@@ -66,7 +66,7 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-14: Add a Markdown study-note companion to the Word export.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Save summary, English outline, full English then full Chinese alongside DOCX; escape Markdown structure and test content ordering.
-- [ ] DI-15: Improve Word document pagination and accessibility of study notes.
+- [x] DI-15: Improve Word document pagination and accessibility of study notes.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Use semantic heading styles, keep headings with following paragraphs and label the mind-map image; inspect generated OOXML in tests.
 

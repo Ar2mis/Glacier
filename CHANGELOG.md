@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-07 — Improve Word study-note pagination and accessibility
+
+- Complete DI-15 manually. Let the map and outline flow after the summary while
+  keeping each transcript on a new page. Keep heading lines together and with
+  the following content.
+- Limit the diagram height to fit on a page and give it a screen-reader title
+  in addition to the existing text description. Verify the generated Word XML.
+
 ## 2026-12-04 — Export Markdown study notes alongside Word
 
 - Complete DI-14 manually. A full lecture export includes a matching Markdown

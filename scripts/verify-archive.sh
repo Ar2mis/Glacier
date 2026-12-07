@@ -17,11 +17,27 @@ with ZipFile(path) as archive:
     assert archive.testzip() is None, 'Corrupt DOCX ZIP member'
     root = ET.fromstring(archive.read('word/document.xml'))
     ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
-    paragraphs = [''.join(n.text or '' for n in p.findall('.//w:t', ns)) for p in root.findall('.//w:p', ns)]
+    elements = root.findall('.//w:p', ns)
+    paragraphs = [''.join(n.text or '' for n in p.findall('.//w:t', ns)) for p in elements]
     text = '\n'.join(paragraphs)
     expected = ['中文课堂总结', '思维导图', 'Key Knowledge Outline', '完整英文转录', '完整中文翻译']
     positions = [paragraphs.index(title) for title in expected]
     assert positions == sorted(positions), 'Study notes and full transcript sections out of order'
+    for offset, index in enumerate(positions):
+        properties = elements[index].find('w:pPr', ns)
+        assert properties.find('w:pStyle', ns).get('{%s}val' % ns['w']) == 'Heading1'
+        assert (properties.find('w:pageBreakBefore', ns) is not None) == (offset >= 3)
+    styles = ET.fromstring(archive.read('word/styles.xml'))
+    for level in (1, 2):
+        style = next(s for s in styles if s.get('{%s}styleId' % ns['w']) == 'Heading%d' % level)
+        assert style.find('w:pPr/w:keepNext', ns) is not None
+        assert style.find('w:pPr/w:keepLines', ns) is not None
+        assert style.find('w:pPr/w:outlineLvl', ns).get('{%s}val' % ns['w']) == str(level - 1)
+    drawing = {'wp': 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'}
+    image = root.find('.//wp:docPr', drawing)
+    assert image.get('title') == '课堂思维导图' and '随机分配' in image.get('descr', '')
+    extent = root.find('.//wp:extent', drawing)
+    assert 0 < int(extent.get('cx')) <= 5_700_000 and 0 < int(extent.get('cy')) <= 6_000_000
     assert 'WhisperKit' in text and '来源 Wispr Note' not in text
     english = '\n'.join(paragraphs[positions[-2]:positions[-1]])
     assert all('Example %s.' % n in english for n in range(1, 23)), 'English source paragraphs missing'
@@ -34,4 +50,5 @@ with ZipFile(Path('.build/offline-archive-output-path.txt').read_text()) as arch
     assert 'No AI summary or Chinese translation' in text
 print('PASS: independent offline Word reader confirms complete English and honest section labeling')
 print('PASS: independent DOCX reader validates CRC, Unicode, complete English-before-Chinese ordering and mind map')
+print('PASS: Word headings, pagination, map extent and accessible image label')
 PYQA
