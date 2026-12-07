@@ -69,6 +69,12 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-15: Improve Word document pagination and accessibility of study notes.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Use semantic heading styles, keep headings with following paragraphs and label the mind-map image; inspect generated OOXML in tests.
+- [ ] DI-16: Clamp stored subtitle shadow and background opacity preferences.
+  - Files: Sources/App.swift, Tests/SessionVerify.swift
+  - Acceptance: Reuse the existing CaptionSizing helper and slider ranges. Preserve a valid zero shadow, use defaults for non-finite values, and add regression tests for both settings.
+- [ ] DI-17: Clamp the saved caption reading duration to the existing Settings range.
+  - Files: Sources/App.swift, Tests/SessionVerify.swift
+  - Acceptance: Reuse CaptionSizing on load and in the slider. Preserve valid durations, default non-finite settings, and test boundary cases without changing the reading buffer.
 
 ## Larger work requiring a separate design
 

@@ -41,6 +41,10 @@ class ImprovementError(Exception):
     pass
 
 
+class APIQuotaError(ImprovementError):
+    """A confirmed provider quota or spending limit requiring outside action."""
+
+
 class ProposalRepairError(ImprovementError):
     """A formatting/matching failure the model can repair without relaxing a gate."""
 
@@ -172,8 +176,8 @@ def api_failure(error):
     }
     reason = code if isinstance(code, str) and code in quota else kind
     prefix = f'OpenAI request failed (HTTP {error.code})'
-    if isinstance(reason, str) and reason in quota:
-        return f'{prefix}: {reason}. {quota[reason]} No automatic retry; no changes applied.', False
+    if error.code == 429 and isinstance(reason, str) and reason in quota:
+        raise APIQuotaError(f'{prefix}: {reason}. {quota[reason]} No automatic retry; no changes applied.') from None
     if error.code == 429 and code in ('rate_limit_exceeded', 'slow_down'):
         return f'{prefix}: {code}. Temporary rate limit.', True
     if error.code == 401:
@@ -182,6 +186,8 @@ def api_failure(error):
         return f'{prefix}: access denied; check API project/model permissions.', False
     if error.code == 429:
         return f'{prefix}: unrecognized rate/quota error; check API billing and limits. No automatic retry; response body withheld.', False
+    if error.code in (500, 502, 503, 504):
+        return f'{prefix}: temporary OpenAI service failure.', True
     return f'{prefix}; response body withheld.', False
 
 
@@ -223,7 +229,7 @@ def call_api(body, key):
             delay = retry_delay(header, attempt)
             if delay is None or delay > MAX_RETRY_DELAY or delay + 1 >= deadline - time.monotonic():
                 raise ImprovementError(message + ' Retry-After exceeds the safe retry budget or is invalid; retry later.') from None
-            print(f'OpenAI temporary rate limit; retry {attempt + 1}/{MAX_API_ATTEMPTS} in {delay:.1f}s.', flush=True)
+            print(f'{message} Retry {attempt + 1}/{MAX_API_ATTEMPTS} in {delay:.1f}s.', flush=True)
             time.sleep(delay)
         except (urllib.error.URLError, TimeoutError):
             raise ImprovementError("OpenAI connection failed or timed out; no files changed.") from None
@@ -482,19 +488,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--inspect', action='store_true', help='Show the next task without API calls or edits')
+    mode.add_argument('--check-api', action='store_true', help='Test the selected model with a small request, without sending source or making changes')
     mode.add_argument('--propose', action='store_true', help='Generate JSON only; never run generated code')
     mode.add_argument('--prepare-draft', type=Path, help='Prepare a scoped draft without executing code or marking completion')
     mode.add_argument('--apply-proposal', type=Path, help='Validate, apply and test an existing JSON proposal without API access')
     parser.add_argument('--complete-portable', action='store_true', help='Explicitly permit completion after portable checks (native build unverified)')
     parser.add_argument('--portable', action='store_true', help='Only portable checks; completion requires --complete-portable; native build remains unverified')
     parser.add_argument('--model', default=os.environ.get('OPENAI_MODEL') or 'gpt-4.1')
+    parser.add_argument('--skip-on-quota', action='store_true', help='For scheduled proposals only: report a confirmed quota block without a failed run')
     args = parser.parse_args()
     key = os.environ.pop('OPENAI_API_KEY', '')
     require(not args.complete_portable or (args.portable and args.apply_proposal), 'Completion requires --portable and --apply-proposal.')
+    require(not args.skip_on_quota or args.propose, 'Skipping a quota failure requires --propose.')
     clean(ROOT)
+    if args.check_api:
+        result = call_api({'model': args.model, 'store': False, 'max_output_tokens': 64,
+                           'input': 'Return the JSON object {"ok":true}.',
+                           'text': {'format': {'type': 'json_object'}}}, key)
+        require(result == {'ok': True}, 'API check returned an unexpected result.')
+        print('OpenAI API check passed; no proposal or code changes.')
+        return
     task = next_task(ROOT)
     if task is None:
         print('No pending tasks; no API call or changes.')
+        write_run_summary('No pending roadmap tasks. No API call or code changes.')
         return
     if args.inspect:
         print(json.dumps(task, indent=2))
@@ -508,12 +525,26 @@ def main():
         require(args.apply_proposal.stat().st_size <= MAX_PROPOSAL, 'Proposal too large.')
         proposal = json.loads(args.apply_proposal.read_text())
     else:
-        proposal = generate_proposal(ROOT, task, args.model, key)
+        try:
+            proposal = generate_proposal(ROOT, task, args.model, key)
+        except APIQuotaError as error:
+            if not args.skip_on_quota:
+                raise
+            message = f'No update published. Daily proposal deferred until API quota is available. {error}'
+            print(message)
+            write_run_summary(message)
+            return
         key = ''
         if args.propose:
             print(f"Proposal for {task['id']} written; no code executed or applied.")
             return
     apply_proposal(ROOT, proposal, portable=args.portable, complete_portable=args.complete_portable)
+
+
+def write_run_summary(message):
+    if path := os.environ.get('GITHUB_STEP_SUMMARY'):
+        with Path(path).open('a', encoding='utf-8') as stream:
+            stream.write(message + '\n')
 
 
 if __name__ == '__main__':

@@ -15,13 +15,22 @@ class NativeWorkflowTests(unittest.TestCase):
         self.assertNotIn('secrets.', text)
         self.assertNotIn('pull_request_target:', text)
         self.assertNotIn('actions/download-artifact', text)
-        jobs = dict(re.findall(r'^  (verify|ios):\n(.*?)(?=^  [a-z]+:|\Z)', text, re.M | re.S))
-        self.assertEqual(set(jobs), {'verify', 'ios'})
-        for name, job in jobs.items():
+        jobs = dict(re.findall(r'^  (daily-merge|verify|ios):\n(.*?)(?=^  [a-z-]+:|\Z)', text, re.M | re.S))
+        self.assertEqual(set(jobs), {'daily-merge', 'verify', 'ios'})
+        gate = jobs['daily-merge']
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", gate)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", gate)
+        self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', gate)
+        self.assertIn('RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}', gate)
+        self.assertIn('actions: read', gate)
+        self.assertIn('/attempts/$RUN_ATTEMPT/jobs', gate)
+        self.assertIn('.name == "merge" and .conclusion == "success"', gate)
+        self.assertNotIn('actions/checkout', gate)
+        for name in ('verify', 'ios'):
+            job = jobs[name]
             with self.subTest(job=name):
-                self.assertIn("github.event.workflow_run.conclusion == 'success'", job)
-                self.assertIn("github.event.workflow_run.head_branch == 'main'", job)
-                self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', job)
+                self.assertIn('needs: daily-merge', job)
+                self.assertIn("github.event_name != 'workflow_run' || needs.daily-merge.outputs.merged == 'true'", job)
                 self.assertIn('ref: ${{ github.sha }}', job)
                 self.assertIn('persist-credentials: false', job)
                 self.assertNotIn('permissions:', job)  # No elevated per-job overrides.

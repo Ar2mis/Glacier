@@ -332,7 +332,7 @@ Do not treat an accelerated two-hour synthetic soak as a two-hour real recording
 
 ## Daily improvement pipeline
 
-The backlog is in [ROADMAP.md](ROADMAP.md), with 15 ordered tasks, explicit scopes
+The backlog is in [ROADMAP.md](ROADMAP.md), with ordered tasks, explicit scopes
 and acceptance criteria. [The workflow](.github/workflows/daily-improve.yml)
 starts daily at **01:30 UTC** (`30 1 * * *`), then waits a uniformly random
 **0–14,399 seconds** before proposing a change. This is **8:30 PM EST** on the
@@ -351,7 +351,11 @@ merge permissions:
    context to OpenAI's Responses API. At most three calls, each up to 12,000 output
    tokens. Missing/ambiguous replacement matches and patch whitespace errors get
    sanitized feedback and a fresh proposal against unchanged source. Scope,
-   credential, API and other safety failures stop immediately. `OPENAI_MODEL`
+   credential and other safety failures stop immediately. Temporary rate limits
+   and OpenAI HTTP 500/502/503/504 responses use bounded HTTP retries.
+   A scheduled run with a confirmed quota or spending limit records a deferral
+   in its summary, publishes nothing, and checks again the next day. A manual
+   run reports the same condition as a failure. `OPENAI_MODEL`
    defaults to `gpt-4.1`. No generated code executes; matching is never made fuzzy.
 2. **Open a draft:** validate exact replacements, declared file scopes, assertion
    preservation and the 400-line budget; publish the candidate before running
@@ -367,7 +371,7 @@ merge permissions:
    merge. There is no direct push/force-push to main by the daily bot and no
    `--admin` bypass. If publishing/merging fails, restore the open PR to draft.
 5. **Post-daily native checks:** the separate `Build and verify` workflow listens
-   for successful daily completion and builds the default-branch SHA captured
+   for successful daily merges and builds the default-branch SHA captured
    by that event, including macOS tests/sandbox and the iOS Simulator target.
    It uses read-only permissions, no saved Git credentials or API secrets, and
    downloads no proposal artifacts. The tested SHA is recorded in each job summary.
@@ -387,6 +391,10 @@ exits without an API call. The job never automatically weakens repository branch
 rules: a rule that requires additional checks/reviews can prevent merging and
 will leave the PR for attention. Changes to the base/head during a run also stop
 merging. A fresh run must verify against the new base.
+
+To verify the GitHub secret and configured model without generating changes,
+manually run **Daily improvement** with **Check the API key and model without
+proposing or merging code** selected. It uses a small request without source text.
 
 ### One-time GitHub setup
 
@@ -424,7 +432,7 @@ merging. A fresh run must verify against the new base.
   does not establish that Actions uses the same key. Check API billing/credits
   and project/organization limits, then manually run the workflow after resolving
   the cause. Never put keys or provider error bodies in logs or issues.
-- Explicit `rate_limit_exceeded` / `slow_down` responses get at most three HTTP
+- Explicit `rate_limit_exceeded` / `slow_down` and transient server errors get at most three HTTP
   attempts, honoring `Retry-After` (seconds or HTTP date) or exponential backoff
   with jitter. Waits over 60 seconds, invalid delay headers or an exhausted
   180-second request/retry budget stop safely. Quota, authentication, permission

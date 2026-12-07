@@ -6,6 +6,11 @@ on:
     # With 0–4 hours of jitter: 8:30 PM–12:30 AM EST / 9:30 PM–1:30 AM EDT.
     - cron: '30 1 * * *'
   workflow_dispatch:
+    inputs:
+      api_check_only:
+        description: Check the API key and model without proposing or merging code
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +49,7 @@ jobs:
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Avoid duplicate proposals while a previous draft needs attention
         id: pending
+        if: inputs.api_check_only != true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -60,10 +66,20 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4.1' }}
         run: |
-          python3 scripts/daily_improve.py --propose
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            python3 scripts/daily_improve.py --propose --skip-on-quota
+          else
+            python3 scripts/daily_improve.py --propose
+          fi
           if [ -f .daily-improve/proposal.json ]; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Check API access without changes
+        if: github.event_name == 'workflow_dispatch' && inputs.api_check_only == true
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4.1' }}
+        run: python3 scripts/daily_improve.py --check-api
       - name: Preserve sanitized proposal diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -17,8 +17,31 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  daily-merge:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      merged: ${{ steps.check.outputs.merged }}
+    steps:
+      - name: Check whether this attempt actually merged a daily proposal
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" --jq '[.jobs[] | select(.name == "merge" and .conclusion == "success")] | length')
+          if [ "$count" = 1 ]; then
+            echo 'merged=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No daily merge. Native build not needed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
   verify:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
+    needs: daily-merge
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.daily-merge.outputs.merged == 'true') }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -38,7 +61,8 @@ jobs:
       - name: Build and inspect sandboxed Mac App Store target
         run: bash scripts/verify-store.sh
   ios:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
+    needs: daily-merge
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.daily-merge.outputs.merged == 'true') }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:

@@ -346,7 +346,7 @@ class APIRecoveryTests(unittest.TestCase):
                      'organization_usage_limit_exceeded'):
             with self.subTest(code=code), patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
                 opener.return_value.open.side_effect = self.failure(code, 'insufficient_quota')
-                with self.assertRaises(di.ImprovementError) as caught:
+                with self.assertRaises(di.APIQuotaError) as caught:
                     di.call_api({}, 'dummy')
                 self.assertIn(code, str(caught.exception))
                 self.assertNotIn('PRIVATE', str(caught.exception))
@@ -354,9 +354,41 @@ class APIRecoveryTests(unittest.TestCase):
                 sleep.assert_not_called()
 
     def test_quota_type_takes_precedence_over_rate_code(self):
-        message, retryable = di.api_failure(self.failure(kind='insufficient_quota'))
-        self.assertFalse(retryable)
-        self.assertIn('insufficient_quota', message)
+        with self.assertRaisesRegex(di.APIQuotaError, 'insufficient_quota'):
+            di.api_failure(self.failure(kind='insufficient_quota'))
+
+    def test_service_failure_retries_but_auth_failure_with_quota_body_does_not(self):
+        with patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:
+            opener.return_value.open.side_effect = [self.failure(status=503, header='5'), self.success()]
+            self.assertEqual(di.call_api({}, 'dummy')['summary'], 'ok')
+            sleep.assert_called_once_with(5)
+        with patch.object(di.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.side_effect = self.failure('insufficient_quota', status=401)
+            with self.assertRaisesRegex(di.ImprovementError, 'authentication failed') as caught:
+                di.call_api({}, 'dummy')
+            self.assertNotIsInstance(caught.exception, di.APIQuotaError)
+
+    def test_only_scheduled_proposal_mode_defers_confirmed_quota(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(di, 'clean'), patch.object(di, 'next_task', return_value={'id': 'DI-01'}), patch.object(di, 'apply_proposal') as apply:
+            summary = Path(tmp) / 'summary.md'
+            with patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}), patch.object(di, 'generate_proposal', side_effect=di.APIQuotaError('credit_balance_exhausted')):
+                with patch.object(di.sys, 'argv', ['daily', '--propose', '--skip-on-quota']):
+                    di.main()
+                self.assertIn('No update published', summary.read_text())
+                with patch.object(di.sys, 'argv', ['daily', '--propose']), self.assertRaises(di.APIQuotaError):
+                    di.main()
+            with patch.object(di, 'generate_proposal', side_effect=di.ImprovementError('invalid proposal')), patch.object(di.sys, 'argv', ['daily', '--propose', '--skip-on-quota']), self.assertRaisesRegex(di.ImprovementError, 'invalid proposal'):
+                di.main()
+            apply.assert_not_called()
+
+    def test_api_check_works_with_no_backlog_and_never_generates(self):
+        with patch.object(di, 'clean'), patch.object(di, 'next_task') as task, patch.object(di, 'call_api', return_value={'ok': True}) as request, patch.object(di.sys, 'argv', ['daily', '--check-api', '--model', 'fixture']):
+            di.main()
+            task.assert_not_called()
+            body = request.call_args.args[0]
+            self.assertEqual(body['model'], 'fixture')
+            self.assertFalse(body['store'])
+            self.assertEqual(body['input'], 'Return the JSON object {"ok":true}.')
 
     def test_rate_limit_respects_retry_after_then_returns_proposal(self):
         with patch.object(di.urllib.request, 'build_opener') as opener, patch.object(di.time, 'sleep') as sleep:

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-07 — Make daily updates recover cleanly from API interruptions
+
+- Retry temporary OpenAI server failures within the existing bounded retry
+  budget. On a scheduled quota block, record a visible deferral and try again
+  at the next scheduled run. Preserve strict failure reporting on manual runs.
+- Add a manual API-only check and skip post-daily macOS jobs unless the
+  triggering attempt actually merged a proposal. Keep the existing merge gate.
+- Add two narrowly scoped caption preferences to the daily backlog.
+
 ## 2026-12-07 — Improve Word study-note pagination and accessibility
 
 - Complete DI-15 manually. Let the map and outline flow after the summary while
