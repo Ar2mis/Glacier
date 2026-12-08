@@ -81,7 +81,21 @@ final class CaptionModel: ObservableObject {
     @Published var fontSize = CaptionSizing.fontSize.clamped(UserDefaults.standard.object(forKey: "fontSize") as? Double) { didSet { save("fontSize", fontSize) } }
     @Published var bottom = CaptionSizing.bottom.clamped(UserDefaults.standard.object(forKey: "bottom") as? Double) { didSet { save("bottom", bottom) } }
     @Published var width = CaptionSizing.width.clamped(UserDefaults.standard.object(forKey: "width") as? Double) { didSet { save("width", width) } }
-    @Published var opacity = UserDefaults.standard.double(forKey: "opacity").nonzero(or: 0.82) { didSet { save("opacity", opacity) } }
+    // Background opacity: slider in 0.15...0.95, clamp using same range
+    @Published var opacity = {
+        let value = UserDefaults.standard.object(forKey: "opacity") as? Double ?? UserDefaults.standard.double(forKey: "opacity")
+        let clamped = CaptionModel.clampOpacity(value)
+        return clamped
+    }() {
+        didSet {
+            opacity = CaptionModel.clampOpacity(opacity)
+            save("opacity", opacity)
+        }
+    }
+    static func clampOpacity(_ value: Double?) -> Double {
+        guard let v = value, v.isFinite else { return 0.82 }
+        return min(max(v, 0.15), 0.95)
+    }
     @Published var screenIndex = 0
     @Published var englishFont = UserDefaults.standard.string(forKey: "englishFont") ?? "Times New Roman" {
         didSet { UserDefaults.standard.set(englishFont, forKey: "englishFont"); layoutChanged?() }
@@ -102,8 +116,17 @@ final class CaptionModel: ObservableObject {
     @Published var backgroundEnabled = UserDefaults.standard.bool(forKey: "backgroundEnabled") {
         didSet { UserDefaults.standard.set(backgroundEnabled, forKey: "backgroundEnabled") }
     }
-    @Published var shadowWidth = (UserDefaults.standard.object(forKey: "shadowWidth") as? Double) ?? 1.5 {
-        didSet { UserDefaults.standard.set(shadowWidth, forKey: "shadowWidth") }
+    @Published var shadowWidth = {
+        let value = UserDefaults.standard.object(forKey: "shadowWidth") as? Double
+        // 0 disables shadow; range is 0...8 (slider in UI)
+        if let value, value.isFinite, value >= 0, value <= 8 { return value }
+        return 1.5
+    }() {
+        didSet {
+            // Clamp to valid range, allow exact zero
+            shadowWidth = (shadowWidth.isFinite && shadowWidth >= 0 && shadowWidth <= 8) ? shadowWidth : 1.5
+            UserDefaults.standard.set(shadowWidth, forKey: "shadowWidth")
+        }
     }
     @Published var blackWithoutShadow = (UserDefaults.standard.object(forKey: "blackWithoutShadow") as? Bool) ?? true {
         didSet { UserDefaults.standard.set(blackWithoutShadow, forKey: "blackWithoutShadow") }
