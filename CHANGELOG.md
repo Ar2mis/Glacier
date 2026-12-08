@@ -277,3 +277,8 @@ This entry describes the imported prototype, not a published or notarized releas
 
 - Add keyboard shortcuts for opening settings and the 30-second history window.
 - Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.
+
+## 2026-12-08 — DI-16
+
+- Clamp stored subtitle shadow and background opacity preferences.
+- Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.

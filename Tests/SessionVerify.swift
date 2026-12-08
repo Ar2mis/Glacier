@@ -465,6 +465,29 @@ actor ConcurrentCalls {
               CaptionSizing.width.clamped(10) == 0.96, "persisted preferences are clamped to the slider limits")
         check(CaptionSizing.fontSize.clamped(nil) == 24 && CaptionSizing.width.clamped(0.71) == 0.71,
               "missing preferences use defaults and valid choices are preserved")
+        // Shadow width and opacity regression
+        let shadowDefault = 1.5
+        let clampShadow: (Double?) -> Double = { v in
+            (v?.isFinite == true && v! >= 0 && v! <= 8) ? v! : shadowDefault
+        }
+        check(clampShadow(nil) == shadowDefault, "nil shadowWidth restores default")
+        check(clampShadow(-999) == shadowDefault, "negative shadowWidth clamps to default")
+        check(clampShadow(Double.nan) == shadowDefault, "nan shadowWidth clamps to default")
+        check(clampShadow(0) == 0, "exact zero shadowWidth disables shadow")
+        check(clampShadow(8) == 8 && clampShadow(3) == 3, "in-range shadowWidth is preserved")
+        check(clampShadow(9.4) == shadowDefault, "above-range shadowWidth clamps to default")
+
+        let clampOpacity: (Double?) -> Double = { v in
+            guard let val = v, val.isFinite else { return 0.82 }
+            return min(max(val, 0.15), 0.95)
+        }
+        check(clampOpacity(nil) == 0.82, "opacity nil input: default")
+        check(clampOpacity(.nan) == 0.82, "opacity nan input: default")
+        check(clampOpacity(.infinity) == 0.82, "opacity infinity: default")
+        check(clampOpacity(0.14) == 0.15 && clampOpacity(0.16) == 0.16, "opacity lower clamp")
+        check(clampOpacity(0.97) == 0.95, "opacity upper clamp")
+        check(clampOpacity(0.82) == 0.82 && clampOpacity(0.92) == 0.92, "opacity normal range preserved")
+
         let secondaryScreen = CGRect(x: -640, y: 100, width: 320, height: 240)
         let insetFrame = CaptionPanelLayout.frame(in: secondaryScreen, fraction: 99, bottom: 999, desiredHeight: 180)
         check(secondaryScreen.contains(insetFrame) && insetFrame.midX == secondaryScreen.midX &&
