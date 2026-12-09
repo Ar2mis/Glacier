@@ -183,8 +183,15 @@ final class CaptionModel: ObservableObject {
     @Published var connectionStatus = ""
     @Published var credentialStatus = "Not tested"
     @Published var credentialTestPassed: Bool?
-    @Published var captionHoldSeconds = (UserDefaults.standard.object(forKey: "captionHoldSeconds") as? Double) ?? 5 {
-        didSet { UserDefaults.standard.set(captionHoldSeconds, forKey: "captionHoldSeconds") }
+    @Published var captionHoldSeconds = CaptionModel.clampHoldSeconds(UserDefaults.standard.object(forKey: "captionHoldSeconds") as? Double) {
+        didSet {
+            captionHoldSeconds = CaptionModel.clampHoldSeconds(captionHoldSeconds)
+            UserDefaults.standard.set(captionHoldSeconds, forKey: "captionHoldSeconds")
+        }
+    }
+    static func clampHoldSeconds(_ value: Double?) -> Double {
+        guard let v = value, v.isFinite else { return 5 }
+        return min(max(v, 2), 12)
     }
     @Published var readingPriority = UserDefaults.standard.bool(forKey: "readingPriority") {
         didSet { UserDefaults.standard.set(readingPriority, forKey: "readingPriority") }

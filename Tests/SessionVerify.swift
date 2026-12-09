@@ -305,7 +305,37 @@ actor ConcurrentCalls {
         check(unavailable.running && unavailable.english == "English remains visible.", "missing offline assets show an actionable caption instead of silently losing translation")
         unavailable.receive(snapshot("", active: false))
 
+        // Clamp and regression tests for captionHoldSeconds
+        let clampHold: (Double?) -> Double = { v in
+            guard let val = v, val.isFinite else { return 5 }
+            return min(max(val, 2), 12)
+        }
+        check(clampHold(nil) == 5, "clamp nil captionHoldSeconds to default")
+        check(clampHold(.nan) == 5, "clamp nan captionHoldSeconds to default")
+        check(clampHold(0) == 2, "clamp below lower bound to 2")
+        check(clampHold(17) == 12, "clamp above upper bound to 12")
+        check(clampHold(2) == 2 && clampHold(12) == 12 && clampHold(9) == 9, "valid values retained")
+        var modelHold: CaptionModel {
+            // helper to test init-time clamping
+            UserDefaults.standard.removeObject(forKey: "captionHoldSeconds")
+            return CaptionModel(simulation: true) { s, _, _, _ in "x" }
+        }
+        UserDefaults.standard.set(-999.0, forKey: "captionHoldSeconds")
+        check(abs(modelHold.captionHoldSeconds - 2) < 0.001, "stored negative defaults to 2")
+        UserDefaults.standard.set(99.0, forKey: "captionHoldSeconds")
+        check(abs(modelHold.captionHoldSeconds - 12) < 0.001, "stored >12 clamps to 12")
+        UserDefaults.standard.set(7.0, forKey: "captionHoldSeconds")
+        check(abs(modelHold.captionHoldSeconds - 7) < 0.001, "valid stored holds are used")
+        // Now test mutating field clamps
         let paced = CaptionModel(simulation: true) { source, _, _, _ in "稳定译文：" + source }
+        paced.captionHoldSeconds = 0
+        check(abs(paced.captionHoldSeconds - 2) < 0.001, "setting below lower bound clamps to 2")
+        paced.captionHoldSeconds = Double.nan
+        check(abs(paced.captionHoldSeconds - 5) < 0.001, "setting nan clamps to 5")
+        paced.captionHoldSeconds = 13
+        check(abs(paced.captionHoldSeconds - 12) < 0.001, "setting above upper bound clamps to 12")
+        paced.captionHoldSeconds = 3
+        check(abs(paced.captionHoldSeconds - 3) < 0.001, "setting in-range holds")
         paced.captionHoldSeconds = 2; paced.readingPriority = true
         paced.receive(snapshot("Please keep this pair readable.", id: 1))
         await waitUntil("first paced pair") { paced.chinese == "稳定译文：Please keep this pair readable." }
