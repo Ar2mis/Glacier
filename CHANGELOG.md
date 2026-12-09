@@ -282,3 +282,8 @@ This entry describes the imported prototype, not a published or notarized releas
 
 - Clamp stored subtitle shadow and background opacity preferences.
 - Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.
+
+## 2026-12-09 — DI-17
+
+- Clamp the saved caption reading duration to the existing Settings range.
+- Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.
