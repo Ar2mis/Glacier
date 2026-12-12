@@ -9,6 +9,24 @@ struct Verify {
         precondition(CaptionText.tail("  one\n two   three ", words: 2) == "two three")
         precondition(CaptionText.tail("").isEmpty)
         precondition(CaptionText.tail((1...100).map(String.init).joined(separator: " ")).split(separator: " ").count == 22)
+        // Additional regression coverage for unspaced, emoji, and CJK text
+        // Short (under cap) single unspaced
+        precondition(CaptionText.tail("单词", words: 22) == "单词")
+        precondition(CaptionText.tail("😀😀😀😀😀", words: 22) == "😀😀😀😀😀")
+        // Long single-token (CJK, >44), returns the last 44 graphemes
+        let longCJK = String(repeating: "汉", count: 60)
+        let tailCJK = CaptionText.tail(longCJK, words: 22)
+        precondition(tailCJK.count == 44 || Array(tailCJK).count == 44)
+        // Long emoji (family sequence), result must keep exactly the limit, and not panic
+        let longEmoji = String(repeating: "👨‍👩‍👧‍👦", count: 25) // 4-person family emoji is one grapheme
+        let tailEmoji = CaptionText.tail(longEmoji, words: 22)
+        precondition(Array(tailEmoji).count == 44)
+        // Joined unspaced CJK+English tail (long)
+        let mixed = String(repeating: "漢字", count: 30) + "longtokenwithoutspaces"
+        let tailMixed = CaptionText.tail(mixed, words: 22)
+        precondition(Array(tailMixed).count == 44)
+        // Short multi-word below limit remains unchanged
+        precondition(CaptionText.tail("the quick brown fox jumps", words: 22) == "the quick brown fox jumps")
         let source = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
         // AnalyzerInput requires signed 16-bit PCM on newer Speech frameworks.
         // Production asks SpeechAnalyzer for its preferred compatible format.
