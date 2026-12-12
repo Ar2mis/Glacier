@@ -55,6 +55,14 @@ actor ConcurrentCalls {
 
 @main enum SessionVerify {
     @MainActor static func main() async throws {
+        let holdKey = "captionHoldSeconds"
+        let savedSizing = [holdKey, "opacity", "shadowWidth"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer {
+            for (key, value) in savedSizing {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+        }
         let savedMode = UserDefaults.standard.object(forKey: "translationMode")
         UserDefaults.standard.removeObject(forKey: "translationMode")
         precondition(CaptionModel(simulation: true).translationMode == "gpt", "Fresh settings must default to GPT")
@@ -305,27 +313,22 @@ actor ConcurrentCalls {
         check(unavailable.running && unavailable.english == "English remains visible.", "missing offline assets show an actionable caption instead of silently losing translation")
         unavailable.receive(snapshot("", active: false))
 
-        // Clamp and regression tests for captionHoldSeconds
-        let clampHold: (Double?) -> Double = { v in
-            guard let val = v, val.isFinite else { return 5 }
-            return min(max(val, 2), 12)
-        }
+        // Exercise the production clamp and keep each saved value until the model reads it.
+        let clampHold = CaptionSizing.readingDuration.clamped
         check(clampHold(nil) == 5, "clamp nil captionHoldSeconds to default")
         check(clampHold(.nan) == 5, "clamp nan captionHoldSeconds to default")
         check(clampHold(0) == 2, "clamp below lower bound to 2")
         check(clampHold(17) == 12, "clamp above upper bound to 12")
         check(clampHold(2) == 2 && clampHold(12) == 12 && clampHold(9) == 9, "valid values retained")
-        var modelHold: CaptionModel {
-            // helper to test init-time clamping
-            UserDefaults.standard.removeObject(forKey: "captionHoldSeconds")
-            return CaptionModel(simulation: true) { s, _, _, _ in "x" }
+        func persistedHold(_ value: Double?) -> Double {
+            if let value { UserDefaults.standard.set(value, forKey: holdKey) }
+            else { UserDefaults.standard.removeObject(forKey: holdKey) }
+            return CaptionModel(simulation: true).captionHoldSeconds
         }
-        UserDefaults.standard.set(-999.0, forKey: "captionHoldSeconds")
-        check(abs(modelHold.captionHoldSeconds - 2) < 0.001, "stored negative defaults to 2")
-        UserDefaults.standard.set(99.0, forKey: "captionHoldSeconds")
-        check(abs(modelHold.captionHoldSeconds - 12) < 0.001, "stored >12 clamps to 12")
-        UserDefaults.standard.set(7.0, forKey: "captionHoldSeconds")
-        check(abs(modelHold.captionHoldSeconds - 7) < 0.001, "valid stored holds are used")
+        check(persistedHold(-999) == 2, "stored negative clamps to 2")
+        check(persistedHold(99) == 12, "stored >12 clamps to 12")
+        check(persistedHold(7) == 7, "valid stored holds are used")
+        check(persistedHold(nil) == 5, "missing stored hold uses the default")
         // Now test mutating field clamps
         let paced = CaptionModel(simulation: true) { source, _, _, _ in "稳定译文：" + source }
         paced.captionHoldSeconds = 0
@@ -336,6 +339,7 @@ actor ConcurrentCalls {
         check(abs(paced.captionHoldSeconds - 12) < 0.001, "setting above upper bound clamps to 12")
         paced.captionHoldSeconds = 3
         check(abs(paced.captionHoldSeconds - 3) < 0.001, "setting in-range holds")
+        check(CaptionModel(simulation: true).captionHoldSeconds == 3, "updated reading duration survives a fresh model")
         paced.captionHoldSeconds = 2; paced.readingPriority = true
         paced.receive(snapshot("Please keep this pair readable.", id: 1))
         await waitUntil("first paced pair") { paced.chinese == "稳定译文：Please keep this pair readable." }
@@ -497,9 +501,7 @@ actor ConcurrentCalls {
               "missing preferences use defaults and valid choices are preserved")
         // Shadow width and opacity regression
         let shadowDefault = 1.5
-        let clampShadow: (Double?) -> Double = { v in
-            (v?.isFinite == true && v! >= 0 && v! <= 8) ? v! : shadowDefault
-        }
+        let clampShadow = CaptionSizing.shadowWidth.clamped
         check(clampShadow(nil) == shadowDefault, "nil shadowWidth restores default")
         check(clampShadow(-999) == shadowDefault, "negative shadowWidth clamps to default")
         check(clampShadow(Double.nan) == shadowDefault, "nan shadowWidth clamps to default")
@@ -507,16 +509,23 @@ actor ConcurrentCalls {
         check(clampShadow(8) == 8 && clampShadow(3) == 3, "in-range shadowWidth is preserved")
         check(clampShadow(9.4) == shadowDefault, "above-range shadowWidth clamps to default")
 
-        let clampOpacity: (Double?) -> Double = { v in
-            guard let val = v, val.isFinite else { return 0.82 }
-            return min(max(val, 0.15), 0.95)
-        }
+        let clampOpacity = CaptionSizing.opacity.clamped
         check(clampOpacity(nil) == 0.82, "opacity nil input: default")
         check(clampOpacity(.nan) == 0.82, "opacity nan input: default")
         check(clampOpacity(.infinity) == 0.82, "opacity infinity: default")
         check(clampOpacity(0.14) == 0.15 && clampOpacity(0.16) == 0.16, "opacity lower clamp")
         check(clampOpacity(0.97) == 0.95, "opacity upper clamp")
         check(clampOpacity(0.82) == 0.82 && clampOpacity(0.92) == 0.92, "opacity normal range preserved")
+        UserDefaults.standard.removeObject(forKey: "opacity")
+        let sizing = CaptionModel(simulation: true)
+        check(sizing.opacity == 0.82, "missing opacity preserves the initial default")
+        sizing.opacity = 2
+        sizing.shadowWidth = .nan
+        check(sizing.opacity == 0.95 && sizing.shadowWidth == shadowDefault, "opacity and shadow sanitize values on assignment")
+        sizing.shadowWidth = 0
+        let reloadedSizing = CaptionModel(simulation: true)
+        check(reloadedSizing.opacity == 0.95 && reloadedSizing.shadowWidth == 0,
+              "clamped opacity and disabled shadow survive a fresh model")
 
         let secondaryScreen = CGRect(x: -640, y: 100, width: 320, height: 240)
         let insetFrame = CaptionPanelLayout.frame(in: secondaryScreen, fraction: 99, bottom: 999, desiredHeight: 180)

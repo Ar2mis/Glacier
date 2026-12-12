@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-11 — Restore the Mac reading-duration regression test
+
+- Exercise the production clamp and read saved test values before removing them.
+  Fix recursive writes in the reading duration, opacity and shadow settings by
+  publishing only the sanitized value. Test edits and reloads and restore
+  original preferences after the session suite.
+- Add bounded daily tasks for subtitle sizing and Word export.
+
 ## 2026-12-07 — Make daily updates recover cleanly from API interruptions
 
 - Retry temporary OpenAI server failures within the existing bounded retry

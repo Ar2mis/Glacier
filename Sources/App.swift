@@ -11,13 +11,16 @@ typealias CaptionTranslationOperation = @Sendable (String, [TranslationPair], St
     @escaping @Sendable (String) async -> Void) async throws -> String
 
 enum CaptionSizing {
-    case fontSize, bottom, width
+    case fontSize, bottom, width, opacity, shadowWidth, readingDuration
 
     var range: ClosedRange<Double> {
         switch self {
         case .fontSize: return 18...38
         case .bottom: return 8...220
         case .width: return 0.45...0.96
+        case .opacity: return 0.15...0.95
+        case .shadowWidth: return 0...8
+        case .readingDuration: return 2...12
         }
     }
 
@@ -26,11 +29,15 @@ enum CaptionSizing {
         case .fontSize: return 24
         case .bottom: return 36
         case .width: return 0.82
+        case .opacity: return 0.82
+        case .shadowWidth: return 1.5
+        case .readingDuration: return 5
         }
     }
 
     func clamped(_ value: Double?) -> Double {
         guard let value, value.isFinite else { return defaultValue }
+        if self == .shadowWidth && !range.contains(value) { return defaultValue }
         return min(max(value, range.lowerBound), range.upperBound)
     }
 }
@@ -81,20 +88,14 @@ final class CaptionModel: ObservableObject {
     @Published var fontSize = CaptionSizing.fontSize.clamped(UserDefaults.standard.object(forKey: "fontSize") as? Double) { didSet { save("fontSize", fontSize) } }
     @Published var bottom = CaptionSizing.bottom.clamped(UserDefaults.standard.object(forKey: "bottom") as? Double) { didSet { save("bottom", bottom) } }
     @Published var width = CaptionSizing.width.clamped(UserDefaults.standard.object(forKey: "width") as? Double) { didSet { save("width", width) } }
-    // Background opacity: slider in 0.15...0.95, clamp using same range
-    @Published var opacity = {
-        let value = UserDefaults.standard.object(forKey: "opacity") as? Double ?? UserDefaults.standard.double(forKey: "opacity")
-        let clamped = CaptionModel.clampOpacity(value)
-        return clamped
-    }() {
-        didSet {
-            opacity = CaptionModel.clampOpacity(opacity)
-            save("opacity", opacity)
+    @Published private var storedOpacity = CaptionSizing.opacity.clamped(UserDefaults.standard.object(forKey: "opacity") as? Double)
+    var opacity: Double {
+        get { storedOpacity }
+        set {
+            let value = CaptionSizing.opacity.clamped(newValue)
+            storedOpacity = value
+            save("opacity", value)
         }
-    }
-    static func clampOpacity(_ value: Double?) -> Double {
-        guard let v = value, v.isFinite else { return 0.82 }
-        return min(max(v, 0.15), 0.95)
     }
     @Published var screenIndex = 0
     @Published var englishFont = UserDefaults.standard.string(forKey: "englishFont") ?? "Times New Roman" {
@@ -116,16 +117,13 @@ final class CaptionModel: ObservableObject {
     @Published var backgroundEnabled = UserDefaults.standard.bool(forKey: "backgroundEnabled") {
         didSet { UserDefaults.standard.set(backgroundEnabled, forKey: "backgroundEnabled") }
     }
-    @Published var shadowWidth = {
-        let value = UserDefaults.standard.object(forKey: "shadowWidth") as? Double
-        // 0 disables shadow; range is 0...8 (slider in UI)
-        if let value, value.isFinite, value >= 0, value <= 8 { return value }
-        return 1.5
-    }() {
-        didSet {
-            // Clamp to valid range, allow exact zero
-            shadowWidth = (shadowWidth.isFinite && shadowWidth >= 0 && shadowWidth <= 8) ? shadowWidth : 1.5
-            UserDefaults.standard.set(shadowWidth, forKey: "shadowWidth")
+    @Published private var storedShadowWidth = CaptionSizing.shadowWidth.clamped(UserDefaults.standard.object(forKey: "shadowWidth") as? Double)
+    var shadowWidth: Double {
+        get { storedShadowWidth }
+        set {
+            let value = CaptionSizing.shadowWidth.clamped(newValue)
+            storedShadowWidth = value
+            UserDefaults.standard.set(value, forKey: "shadowWidth")
         }
     }
     @Published var blackWithoutShadow = (UserDefaults.standard.object(forKey: "blackWithoutShadow") as? Bool) ?? true {
@@ -183,15 +181,14 @@ final class CaptionModel: ObservableObject {
     @Published var connectionStatus = ""
     @Published var credentialStatus = "Not tested"
     @Published var credentialTestPassed: Bool?
-    @Published var captionHoldSeconds = CaptionModel.clampHoldSeconds(UserDefaults.standard.object(forKey: "captionHoldSeconds") as? Double) {
-        didSet {
-            captionHoldSeconds = CaptionModel.clampHoldSeconds(captionHoldSeconds)
-            UserDefaults.standard.set(captionHoldSeconds, forKey: "captionHoldSeconds")
+    @Published private var storedHold = CaptionSizing.readingDuration.clamped(UserDefaults.standard.object(forKey: "captionHoldSeconds") as? Double)
+    var captionHoldSeconds: Double {
+        get { storedHold }
+        set {
+            let value = CaptionSizing.readingDuration.clamped(newValue)
+            storedHold = value
+            UserDefaults.standard.set(value, forKey: "captionHoldSeconds")
         }
-    }
-    static func clampHoldSeconds(_ value: Double?) -> Double {
-        guard let v = value, v.isFinite else { return 5 }
-        return min(max(v, 2), 12)
     }
     @Published var readingPriority = UserDefaults.standard.bool(forKey: "readingPriority") {
         didSet { UserDefaults.standard.set(readingPriority, forKey: "readingPriority") }
@@ -1078,12 +1075,12 @@ struct SettingsView: View {
                 GridRow { Text("字幕宽度"); Slider(value: $model.width, in: CaptionSizing.width.range); Text("\(Int(model.width * 100))%") }
                 GridRow {
                     Text("阴影宽度")
-                    Slider(value: $model.shadowWidth, in: 0...8, step: 0.5)
+                    Slider(value: $model.shadowWidth, in: CaptionSizing.shadowWidth.range, step: 0.5)
                     Text(model.shadowWidth == 0 ? "无阴影" : String(format: "%.1f pt", model.shadowWidth))
                 }
                 GridRow {
                     Toggle("添加底色", isOn: $model.backgroundEnabled)
-                    Slider(value: $model.opacity, in: 0.15...0.95).disabled(!model.backgroundEnabled)
+                    Slider(value: $model.opacity, in: CaptionSizing.opacity.range).disabled(!model.backgroundEnabled)
                     Text(model.backgroundEnabled ? "\(Int(model.opacity * 100))%" : "无底色")
                 }
             }
@@ -1211,7 +1208,7 @@ struct SettingsView: View {
             Toggle("阅读优先（延长停留，可能落后于讲话）", isOn: $model.readingPriority)
             HStack {
                 Text("每组字幕至少保留")
-                Slider(value: $model.captionHoldSeconds, in: 2...12, step: 1)
+                Slider(value: $model.captionHoldSeconds, in: CaptionSizing.readingDuration.range, step: 1)
                 Text("\(Int(model.captionHoldSeconds)) 秒")
             }.disabled(!model.readingPriority)
             Text(model.readingPriority ? "下一组译文就绪且达到停留时间后再替换。关闭阅读优先可实时跟随。" : "实时跟随：英文随识别立即更新，中文增量跟进。等待时保留上一段中文并标示；英文原文持续保存。")
