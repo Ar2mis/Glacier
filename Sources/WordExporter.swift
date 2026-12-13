@@ -8,9 +8,21 @@ import UIKit
 
 enum WordExporter {
     static func xml(_ text: String) -> String {
-        String(text.unicodeScalars.filter { $0.value >= 0x20 || [9, 10, 13].contains($0.value) })
-            .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        // Only allow XML 1.0 valid characters:
+        // 0x9, 0xA, 0xD, 0x20-0xD7FF, 0xE000-0xFFFD, 0x10000-0x10FFFF
+        let filtered = text.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            if v == 0x9 || v == 0xA || v == 0xD { return true }
+            if (v >= 0x20 && v <= 0xD7FF) || (v >= 0xE000 && v <= 0xFFFD) || (v >= 0x10000 && v <= 0x10FFFF) {
+                return v != 0xFFFE && v != 0xFFFF
+            }
+            return false
+        }
+        return String(filtered)
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
     }
     static func exportEnglish(_ english: String, course: String, id: UUID, directory: URL) throws -> URL {
         guard !english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaptionError.message("没有可导出的文字。") }
