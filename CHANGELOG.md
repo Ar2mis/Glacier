@@ -300,3 +300,8 @@ This entry describes the imported prototype, not a published or notarized releas
 
 - Bound single-token subtitle tails for unspaced or malformed input.
 - Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.
+
+## 2026-12-13 — DI-19
+
+- Filter invalid XML scalars from exported Word text.
+- Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.

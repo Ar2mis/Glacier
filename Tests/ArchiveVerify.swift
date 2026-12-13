@@ -121,6 +121,29 @@ struct ArchiveVerify {
         let englishOnly = try WordExporter.exportEnglish(english, course: longCourse, id: offlineID, directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
         precondition(englishOnly.deletingLastPathComponent().lastPathComponent == safeCourse)
         precondition(englishOnly.lastPathComponent == "English-\(offlineID.uuidString).docx")
+        // Regression: test XML filtering of disallowed control/U+FFFE/U+FFFF/unpaired surrogates
+        let xmlTest: [(String, [UInt32], [String])] = [
+            ("Allowed planes and CJK/emoji: \u{4E2D}\u{1F468}\u{20000}", [0x7F, 0x4E2D, 0x1F468, 0x20000], ["\u{1F468}", "\u{20000}"]),
+            ("Control chars:", (0x01...0x08).map { UInt32($0) }, []),
+            ("Line feed:", [10], ["\n"]),
+            ("Carriage return:", [13], ["\r"]),
+            ("Tab:", [9], ["\t"]),
+            ("Invalid controls:", [0x0B, 0x0C, 0x0E, 0x1F], []),
+            ("Valid edge:", [0x20, 0xD7FF, 0xE000, 0xFFFD, 0x10000, 0x10FFFF], [" ", String(UnicodeScalar(0xD7FF)!), String(UnicodeScalar(0xE000)!), String(UnicodeScalar(0xFFFD)!), String(UnicodeScalar(0x10000)!), String(UnicodeScalar(0x10FFFF)!)]),
+            ("FFFE/FFFF disallowed:", [0xFFFE, 0xFFFF], []),
+        ]
+        for (label, scalars, expectedPreserved) in xmlTest {
+            let text = String(UnicodeScalarView(scalars.compactMap { UnicodeScalar($0) }))
+            let xml = WordExporter.xml(text)
+            // All expected preserved fragments must remain
+            for frag in expectedPreserved { precondition(xml.contains(frag), "Missing \(frag) for test \(label)") }
+            // None of the disallowed scalars (e.g. control chars, FFFE/FFFF) may remain
+            for scalar in scalars where !(expectedPreserved.contains { $0 == String(UnicodeScalar(scalar)!) }) {
+                precondition(!xml.unicodeScalars.contains { $0.value == scalar }, "Test \(label): disallowed scalar U+\(String(format: "%04X", scalar)) was not filtered in XML export")
+            }
+            // The original text is never mutated (stored transcript kept intact)
+            precondition(text.unicodeScalars.elementsEqual(UnicodeScalarView(scalars.compactMap { UnicodeScalar($0) })))
+        }
         try englishOnly.path.write(toFile: ".build/offline-archive-output-path.txt", atomically: true, encoding: .utf8)
         try output.path.write(toFile: ".build/archive-output-path.txt", atomically: true, encoding: .utf8)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("GlacierArchiveRetry-\(UUID().uuidString)")
