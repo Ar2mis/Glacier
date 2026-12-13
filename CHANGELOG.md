@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-13 — Restore Mac verification after DI-18 and DI-19
+
+- Preserve ordinary word-limited captions while capping long text at 160
+  graphemes. Test exact suffixes, including joined emoji, with explicit limits.
+- Correct the Word XML fixture to distinguish permitted characters from the
+  disallowed scalars it tests. Keep the production XML filter unchanged.
+
 ## 2026-12-11 — Restore the Mac reading-duration regression test
 
 - Exercise the production clamp and read saved test values before removing them.
