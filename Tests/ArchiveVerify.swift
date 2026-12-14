@@ -18,6 +18,71 @@ actor ArchiveServiceFixture {
     }
 }
 
+import Compression
+
+func unzipDocx(_ data: Data, name: String) throws -> (() -> Data?)? {
+    // Portable, minimal unzip for the .docx: scan for central directory and entries, find the uncompressed document.xml.
+    struct Entry {
+        var name: String; var data: Data
+    }
+    guard data.count > 100 else { return nil }
+    let signature: [UInt8] = [0x50, 0x4B, 0x05, 0x06] // end of central directory
+    guard let eocd = data.lastRange(of: Data(signature)) else { return nil }
+    let cdSizeOffset = eocd.lowerBound + 12
+    guard cdSizeOffset + 4 <= data.count else { return nil }
+    let cdSize = Int(UInt32(littleEndian: data[cdSizeOffset..<(cdSizeOffset+4)].withUnsafeBytes { $0.load(as: UInt32.self) }))
+    let cdLoc = Int(UInt32(littleEndian: data[(cdSizeOffset+4)..<(cdSizeOffset+8)].withUnsafeBytes { $0.load(as: UInt32.self) }))
+    let cdStart = cdLoc
+    var entries: [String: Entry] = [:]
+    var pos = cdStart
+    while pos < cdStart + cdSize {
+        guard pos+46 <= data.count else { break }
+        if data[pos] != 0x50 || data[pos+1] != 0x4B || data[pos+2] != 1 || data[pos+3] != 2 { break }
+        let fileNameLen = Int(UInt16(littleEndian: data[(pos+28)..<(pos+30)].withUnsafeBytes { $0.load(as: UInt16.self) }))
+        let extraLen = Int(UInt16(littleEndian: data[(pos+30)..<(pos+32)].withUnsafeBytes { $0.load(as: UInt16.self) }))
+        let commentLen = Int(UInt16(littleEndian: data[(pos+32)..<(pos+34)].withUnsafeBytes { $0.load(as: UInt16.self) }))
+        let localOffset = Int(UInt32(littleEndian: data[(pos+42)..<(pos+46)].withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let nameRange = (pos+46)..<(pos+46+fileNameLen)
+        let name = String(data: data[nameRange], encoding: .utf8) ?? ""
+        // Now get compressed/uncompressed data
+        let localHeader = localOffset
+        guard localHeader+30 <= data.count else { break }
+        let localFileNameLength = Int(UInt16(littleEndian: data[(localHeader+26)..<(localHeader+28)].withUnsafeBytes { $0.load(as: UInt16.self) }))
+        let localExtraLength = Int(UInt16(littleEndian: data[(localHeader+28)..<(localHeader+30)].withUnsafeBytes { $0.load(as: UInt16.self) }))
+        let compressedSize = Int(UInt32(littleEndian: data[(localHeader+18)..<(localHeader+22)].withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let uncompressedSize = Int(UInt32(littleEndian: data[(localHeader+22)..<(localHeader+26)].withUnsafeBytes { $0.load(as: UInt32.self) }))
+        let compressionMethod = UInt16(littleEndian: data[(localHeader+8)..<(localHeader+10)].withUnsafeBytes { $0.load(as: UInt16.self) })
+        let dataOffset = localHeader + 30 + localFileNameLength + localExtraLength
+        let compressed = data[dataOffset..<(dataOffset + compressedSize)]
+        let content: Data
+        if compressionMethod == 0 { content = compressed }
+        else if compressionMethod == 8 {
+            content = compressed.withUnsafeBytes { inBuf in
+                var out = Data(count: uncompressedSize)
+                let count = out.withUnsafeMutableBytes { outBuf -> Int in
+                    let streamPtr = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+                    defer { streamPtr.deallocate() }
+                    var stream = streamPtr.pointee
+                    var status = compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+                    guard status == COMPRESSION_STATUS_OK else { return 0 }
+                    defer { compression_stream_destroy(&stream) }
+                    stream.src_ptr = UnsafePointer<UInt8>(inBuf.baseAddress!)
+                    stream.src_size = inBuf.count
+                    stream.dst_ptr = outBuf.baseAddress?.assumingMemoryBound(to: UInt8.self)
+                    stream.dst_size = outBuf.count
+                    status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                    let written = status == COMPRESSION_STATUS_END ? outBuf.count - stream.dst_size : 0
+                    return written
+                }
+                return out.prefix(count)
+            }
+        } else { content = Data() }
+        entries[name] = Entry(name: name, data: content)
+        pos += 46 + fileNameLen + extraLen + commentLen
+    }
+    return { entries[name]?.data }
+}
+
 @main
 struct ArchiveVerify {
     @MainActor static func main() async throws {
@@ -90,6 +155,15 @@ struct ArchiveVerify {
                 .init(title: "政策解释", points: ["报告证据范围", "说明适用条件", "避免过度推广"]),
                 .init(title: "课后复习", points: ["回看完整英文原文", "核对完整中文译文", "整理关键知识点"])])
         job.source = "WhisperKit · On device"
+        // Regression: study notes with tabs and line breaks must export a visual tab and new line in Word, and unescaped Markdown
+        let multilineSummary = "第 1 行.\t列 2\r\n第 2 行\t列 2\n第 3 行\r\t末尾。"
+        let multilinePoint = "有段落分隔\n以及\ttab 和\rCR段。"
+        job.digest?.chineseSummary.insert(multilineSummary, at: 1)
+        job.digest?.englishOutline[0] = .init(title: "Test runs: tab\tbreaks", points: [multilinePoint, "Point after multiline."])
+        // Also place into a translation for Chinese side
+        if let p = job.translations.firstIndex(where: { $0.id == 0 }) {
+            job.translations[p] = .init(id: 0, chinese: "A、\t汉字\r\n连在一起\nCRLF 应该一行\r只有CR、\ttab和普通字。")
+        }
         var invalidJob = job
         invalidJob.translations[0] = .init(id: 0, chinese: " \n")
         do {
@@ -100,8 +174,23 @@ struct ArchiveVerify {
         }
         let output = try WordExporter.export(job, desktop: URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/document-qa"))
         precondition(output.lastPathComponent.hasSuffix(" \(job.id.uuidString.prefix(6)).docx"))
+        // Unzip and check that tabs and breaks become <w:tab/> and <w:br/>, with correct order inside paragraphs/runs
+        let zip = try Data(contentsOf: output)
+        let xmlData = try (try unzipDocx(zip, name: "word/document.xml") ?? { fatalError("No document.xml in output") }())
+        let xml = String(data: xmlData, encoding: .utf8)!
+        // Tabs and CRLF (with/without CR) are rendered as runs (<w:r>) with <w:tab/> and <w:br/>
+        precondition(xml.contains("Test runs: tab<w:tab/>") || xml.contains("Test runs: tab</w:t></w:r><w:r><w:tab/>") || xml.contains("Test runs: tab</w:t></w:r><w:r><w:tab/>") )
+        precondition(xml.contains("第 1 行.<w:tab/>") )
+        precondition(xml.contains("列 2<w:br/>第 2 行<w:tab/>") || xml.contains("列 2</w:t></w:r><w:r><w:br/></w:r><w:r><w:t xml:space="preserve">第 2 行</w:t></w:r><w:r><w:tab/>") )
+        precondition(xml.contains("A、<w:tab/>") )
+        precondition(xml.contains("\u{4E2D}<w:br/>连在一起<w:br/>CRLF 应该一行<w:br/>只有CR、<w:tab/>") || xml.contains("\u{4E2D}</w:t></w:r><w:r><w:br/></w:r><w:r><w:t xml:space="preserve">连在一起</w:t></w:r><w:r><w:br/></w:r><w:r><w:t xml:space="preserve">CRLF 应该一行</w:t></w:r><w:r><w:br/></w:r><w:r><w:t xml:space=\"preserve\">只有CR、</w:t></w:r><w:r><w:tab/>") )
+        // Markdown must preserve the raw line breaks/tabs, not escape them
         let markdownURL = output.deletingPathExtension().appendingPathExtension("md")
         let markdown = try String(contentsOf: markdownURL, encoding: .utf8)
+        precondition(markdown.contains(multilineSummary))
+        precondition(markdown.contains(multilinePoint))
+        precondition(markdown.contains("A、\t汉字\r\n连在一起\nCRLF 应该一行\r只有CR、\ttab和普通字。"))
+        // Section order and output are unchanged for the Markdown (headings, transcript order)
         let headings = ["## 中文课堂总结", "## Key Knowledge Outline", "## 完整英文转录", "## 完整中文翻译"]
         let positions = headings.compactMap { markdown.range(of: "\n\($0)\n")?.lowerBound }
         precondition(positions.count == headings.count && positions == positions.sorted())
@@ -114,6 +203,7 @@ struct ArchiveVerify {
         let recoveredOutput = try WordExporter.export(job, desktop: output.deletingLastPathComponent().deletingLastPathComponent())
         let recoveredMarkdown = try String(contentsOf: markdownURL, encoding: .utf8)
         precondition(recoveredOutput == output && recoveredMarkdown == markdown)
+        print("PASS: tabs and embedded line breaks in study notes, Chinese and Markdown companion are preserved; section order and output unchanged")
         print("PASS: Markdown companion preserves both transcripts, escapes study notes and recovers a missing companion")
         print("PASS: exact English reconstruction, numbered translation coverage, safe filenames and Word export")
         print(output.path)

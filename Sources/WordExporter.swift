@@ -38,7 +38,42 @@ enum WordExporter {
         return output
     }
     private static func paragraph(_ text: String, style: String = "Normal", newPage: Bool = false) -> String {
-        "<w:p><w:pPr><w:pStyle w:val=\"\(style)\"/>\(newPage ? "<w:pageBreakBefore/>" : "")</w:pPr><w:r><w:t xml:space=\"preserve\">\(xml(text))</w:t></w:r></w:p>"
+        "<w:p><w:pPr><w:pStyle w:val=\"\(style)\"/>\(newPage ? "<w:pageBreakBefore/>" : "")</w:pPr>" + runsXML(text) + "</w:p>"
+    }
+
+    /// Preserve tabs and embedded line breaks/custom breaks as Word runs (<w:r>). Treat CRLF as a single break.
+    private static func runsXML(_ text: String) -> String {
+        // Will split for runs on tabs and paragraph line breaks.
+        var fragments: [String] = []
+        var buffer = ""
+        var chars = text.makeIterator()
+        var lastWasCR = false
+        func flushBuffer() {
+            if !buffer.isEmpty {
+                fragments.append("<w:t xml:space=\"preserve\">\(xml(buffer))</w:t>")
+                buffer.removeAll()
+            }
+        }
+        while let c = chars.next() {
+            switch c {
+            case "\r":
+                flushBuffer(); fragments.append("<w:br/>"); lastWasCR = true
+            case "\n":
+                if lastWasCR {
+                    // CRLF; previous <w:br/> is already emitted
+                    lastWasCR = false
+                } else {
+                    flushBuffer(); fragments.append("<w:br/>")
+                }
+            case "\t":
+                flushBuffer(); fragments.append("<w:tab/>")
+                lastWasCR = false
+            default:
+                buffer.append(c); lastWasCR = false
+            }
+        }
+        flushBuffer()
+        return fragments.map { "<w:r>\($0)</w:r>" }.joined()
     }
     private static func markdownText(_ text: String) -> String {
         let punctuation = Set("\\`*_{}[]<>()#+-.!|&~")
