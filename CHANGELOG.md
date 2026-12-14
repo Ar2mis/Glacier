@@ -312,3 +312,8 @@ This entry describes the imported prototype, not a published or notarized releas
 
 - Filter invalid XML scalars from exported Word text.
 - Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.
+
+## 2026-12-14 — DI-20
+
+- Preserve tabs and line breaks inside Word study-note paragraphs.
+- Ubuntu portable checks passed; native Swift build/tests NOT run. Completed under the configured automatic portable-only policy.

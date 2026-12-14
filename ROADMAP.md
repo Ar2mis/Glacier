@@ -81,7 +81,7 @@ If a task needs broader changes, revise its scope manually instead of bypassing 
 - [x] DI-19: Filter invalid XML scalars from exported Word text.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Allow the XML 1.0 character ranges, preserve Chinese and supplementary-plane emoji, and test U+FFFE/U+FFFF and control characters without changing saved transcript text.
-- [ ] DI-20: Preserve tabs and line breaks inside Word study-note paragraphs.
+- [x] DI-20: Preserve tabs and line breaks inside Word study-note paragraphs.
   - Files: Sources/WordExporter.swift, Tests/ArchiveVerify.swift
   - Acceptance: Represent tabs and embedded line breaks as Word runs, treat CRLF as one break, and test escaped multiline content. Keep Word section order and Markdown output unchanged.
 
